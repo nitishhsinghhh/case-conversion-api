@@ -316,21 +316,62 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
+          $buildDirectory = Join-Path `
+            $env:GITHUB_WORKSPACE `
+            "$env:CPP_LIB_DIR/build/windows-latest"
+
           $destination = Join-Path `
-            $env:DOTNET_TEST_DIR `
-            "bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
+            $env:GITHUB_WORKSPACE `
+            "$env:DOTNET_TEST_DIR/bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
+
+          if (-not (Test-Path $buildDirectory)) {
+            throw "Native build directory not found: $buildDirectory"
+          }
 
           if (-not (Test-Path $destination)) {
             throw "Test output directory not found: $destination"
           }
 
+          # Find the DLL regardless of whether it is in Release or the build root.
+          $nativeLibrary = Get-ChildItem `
+            -Path $buildDirectory `
+            -Filter "libProcessStringDLL.dll" `
+            -File `
+            -Recurse |
+            Select-Object -First 1
+
+          if (-not $nativeLibrary) {
+            $nativeLibrary = Get-ChildItem `
+              -Path $buildDirectory `
+              -Filter "ProcessStringDLL.dll" `
+              -File `
+              -Recurse |
+              Select-Object -First 1
+          }
+
+          if (-not $nativeLibrary) {
+            Write-Host "Available DLL files:"
+            Get-ChildItem $buildDirectory -Filter "*.dll" -Recurse |
+              Select-Object -ExpandProperty FullName
+
+            throw "ProcessStringDLL.dll was not found."
+          }
+
+          $target = Join-Path $destination "ProcessStringDLL.dll"
+
           Copy-Item `
-            -Path "${{ steps.native.outputs.library_path }}" `
-            -Destination $destination `
+            -Path $nativeLibrary.FullName `
+            -Destination $target `
             -Force
 
-          Get-Item "$destination/${{ matrix.native_library }}" |
-            Format-List Name, Length, FullName
+          if (-not (Test-Path $target)) {
+            throw "Native DLL injection failed: $target"
+          }
+
+          Write-Host "Native library successfully injected:"
+          Get-Item $target | Format-List Name, Length, FullName
+
+            
 
       # ---------------------------------------------------------------
       # Execute integration tests
