@@ -125,7 +125,7 @@ target_include_directories(ProcessStringDLL
 # Export DLL functions when compiling ProcessStringDLL.cpp.
 target_compile_definitions(ProcessStringDLL
     PRIVATE
-        PROCESSSTRINGDLL_EXPORTS
+      PROCESSSTRING_EXPORTS 
 )
 
 target_link_libraries(ProcessStringDLL

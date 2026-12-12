@@ -177,7 +177,6 @@ jobs:
             throw "CMake configuration failed."
           }
 
-      
       - name: Build Native Library (Windows)
         if: runner.os == 'Windows'
         working-directory: ${{ env.CPP_LIB_DIR }}
