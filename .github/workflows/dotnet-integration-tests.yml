@@ -177,6 +177,7 @@ jobs:
             throw "CMake configuration failed."
           }
 
+      
       - name: Build Native Library (Windows)
         if: runner.os == 'Windows'
         working-directory: ${{ env.CPP_LIB_DIR }}
@@ -184,15 +185,32 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
+          $project = "build/ProcessStringDLL.vcxproj"
+
+          if (-not (Test-Path $project)) {
+            throw "Generated Visual Studio project not found: $project"
+          }
+
+          $exportDefinition = Select-String `
+            -Path $project `
+            -Pattern "PROCESSSTRINGDLL_EXPORTS"
+
+          if (-not $exportDefinition) {
+            throw "PROCESSSTRINGDLL_EXPORTS is missing from the generated Visual Studio project."
+          }
+
+          Write-Host "Verified DLL export definition:"
+          $exportDefinition.Line
+
           cmake --build build `
             --config Release `
             --target ProcessStringDLL `
-            --parallel 4
+            --parallel 4 `
+            --verbose
 
           if ($LASTEXITCODE -ne 0) {
             throw "Native C++ build failed."
           }
-
 
       # ---------------------------------------------------------------
       # Verify native artifact - macOS / Ubuntu / Windows
