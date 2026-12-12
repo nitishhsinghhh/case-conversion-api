@@ -63,14 +63,16 @@ jobs:
 
       matrix:
         include:
-
           - os: ubuntu-latest
+            build_directory: ubuntu-latest
             native_library: libProcessStringDLL.so
 
           - os: macos-latest
+            build_directory: macos-latest
             native_library: libProcessStringDLL.dylib
 
           - os: windows-latest
+            build_directory: windows-latest
             native_library: ProcessStringDLL.dll
 
     steps:
@@ -125,9 +127,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
-      # ---------------------------------------------------------------
+      
+      # -------------------------------------------------------------------
       # Native C++23 build - Ubuntu and macOS
-      # ---------------------------------------------------------------
+      # -------------------------------------------------------------------
 
       - name: Configure Native C++23 Build (Unix)
         if: runner.os != 'Windows'
@@ -136,7 +139,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          cmake -S . -B build \
+          cmake -S . -B "build/${{ matrix.build_directory }}" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_STANDARD=23 \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
@@ -150,14 +153,14 @@ jobs:
         run: |
           set -euo pipefail
 
-          cmake --build build \
+          cmake --build "build/${{ matrix.build_directory }}" \
             --config Release \
             --target ProcessStringDLL \
             --parallel 4
 
-      # ---------------------------------------------------------------
+      # -------------------------------------------------------------------
       # Native C++23 build - Windows
-      # ---------------------------------------------------------------
+      # -------------------------------------------------------------------
 
       - name: Configure Native C++23 Build (Windows)
         if: runner.os == 'Windows'
@@ -166,7 +169,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
-          cmake -S . -B build `
+          cmake -S . -B build/windows-latest `
             -A x64 `
             -DCMAKE_CXX_STANDARD=23 `
             -DCMAKE_CXX_STANDARD_REQUIRED=ON `
@@ -184,10 +187,11 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
-          $project = "build/ProcessStringDLL.vcxproj"
+          $buildDirectory = "build/windows-latest"
+          $project = "$buildDirectory/ProcessStringDLL.vcxproj"
 
           if (-not (Test-Path $project)) {
-            throw "Generated Visual Studio project not found: $project"
+            throw "Visual Studio project not found: $project"
           }
 
           $exportDefinition = Select-String `
@@ -195,17 +199,13 @@ jobs:
             -Pattern "PROCESSSTRINGDLL_EXPORTS"
 
           if (-not $exportDefinition) {
-            throw "PROCESSSTRINGDLL_EXPORTS is missing from the generated Visual Studio project."
+            throw "DLL export definition is missing."
           }
 
-          Write-Host "Verified DLL export definition:"
-          $exportDefinition.Line
-
-          cmake --build build `
+          cmake --build $buildDirectory `
             --config Release `
             --target ProcessStringDLL `
-            --parallel 4 `
-            --verbose
+            --parallel 4
 
           if ($LASTEXITCODE -ne 0) {
             throw "Native C++ build failed."
@@ -217,65 +217,55 @@ jobs:
 
       - name: Locate Native Library
         id: native
+        working-directory: ${{ env.CPP_LIB_DIR }}
         shell: bash
         run: |
           set -euo pipefail
 
-          SEARCH_DIR="${CPP_LIB_DIR}/build"
+          SEARCH_DIR="build/${{ matrix.build_directory }}"
           LIBRARY_NAME="${{ matrix.native_library }}"
 
           if [[ ! -d "$SEARCH_DIR" ]]; then
-            echo "::error::Native build directory does not exist: $SEARCH_DIR"
+            echo "::error::Build directory not found: $SEARCH_DIR"
             exit 1
           fi
 
-          echo "Searching for: $LIBRARY_NAME"
-          echo "Build directory: $SEARCH_DIR"
+          echo "Searching for $LIBRARY_NAME in $SEARCH_DIR"
 
-          # First, search for the exact expected filename.
-          # Include symbolic links because macOS versioned dylibs
-          # commonly expose an unversioned symlink.
-          LIB_FILE="$(
-            find "$SEARCH_DIR" \
-              \( -type f -o -type l \) \
-              -name "$LIBRARY_NAME" \
-              -print -quit
-          )"
+          LIB_FILE="$(find "$SEARCH_DIR" \
+            \( -type f -o -type l \) \
+            -name "$LIBRARY_NAME" \
+            -print -quit)"
 
-          # macOS fallback: locate a versioned dylib if the
-          # unversioned symlink is unavailable.
+          # Accommodate an existing Windows output with a lib prefix.
+          if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "Windows" ]]; then
+            LIB_FILE="$(find "$SEARCH_DIR" \
+              -type f \
+              -name 'libProcessStringDLL.dll' \
+              -print -quit)"
+          fi
+
+          # Accommodate versioned macOS dylibs.
           if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "macOS" ]]; then
-            LIB_FILE="$(
-              find "$SEARCH_DIR" \
-                \( -type f -o -type l \) \
-                -name 'libProcessStringDLL*.dylib' \
-                -print -quit
-            )"
+            LIB_FILE="$(find "$SEARCH_DIR" \
+              \( -type f -o -type l \) \
+              -name 'libProcessStringDLL*.dylib' \
+              -print -quit)"
           fi
 
           if [[ -z "$LIB_FILE" ]]; then
-            echo "::error::Native library not found: $LIBRARY_NAME"
+            echo "::error::Native library not found."
 
-            echo "Available native libraries:"
-            find "$SEARCH_DIR" \
-              \( -type f -o -type l \) \
-              \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \) \
-              -print
-
-            echo "Build directory contents:"
-            find "$SEARCH_DIR" -maxdepth 5 -print
-
+            find "$SEARCH_DIR" -maxdepth 6 -print
             exit 1
           fi
 
-          # Resolve the selected library to an absolute path.
           LIB_FILE="$(cd "$(dirname "$LIB_FILE")" && pwd)/$(basename "$LIB_FILE")"
 
           echo "library_path=$LIB_FILE" >> "$GITHUB_OUTPUT"
 
-          echo "Native library located successfully:"
+          echo "Native library found:"
           ls -lah "$LIB_FILE"
-
 
       # ---------------------------------------------------------------
       # Build managed integration tests
