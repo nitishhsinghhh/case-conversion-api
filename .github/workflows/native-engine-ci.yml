@@ -163,7 +163,8 @@ jobs:
             -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
             -DCMAKE_CXX_EXTENSIONS=OFF \
-            -DBUILD_TESTING=ON
+            -DBUILD_TESTING=ON \
+            -DSTRINGCONVERSION_BUILD_TESTS=ON
 
       - name: Configure - Windows
         if: runner.os == 'Windows'
@@ -178,17 +179,18 @@ jobs:
             -DCMAKE_CXX_STANDARD=$env:CXX_STANDARD `
             -DCMAKE_CXX_STANDARD_REQUIRED=ON `
             -DCMAKE_CXX_EXTENSIONS=OFF `
-            -DBUILD_TESTING=ON
+            -DBUILD_TESTING=ON `
+            -DSTRINGCONVERSION_BUILD_TESTS=ON
 
           if ($LASTEXITCODE -ne 0) {
             throw "CMake configuration failed."
           }
 
       #---------------------------------------------------------------
-      # 6. Build standalone CLI
+      # 6. Build CLI and Native Test Targets
       #---------------------------------------------------------------
 
-      - name: Build CLI Application
+      - name: Build CLI and Native Tests
         shell: bash
         run: |
           set -euo pipefail
@@ -196,8 +198,22 @@ jobs:
           cmake \
             --build "$CPP_ROOT/$BUILD_DIR" \
             --config "$BUILD_CONFIGURATION" \
-            --target app \
             --parallel 4
+
+          echo "Available native test executables:"
+
+          find "$CPP_ROOT/$BUILD_DIR" \
+            -type f \
+            \( -name "runTests" -o -name "runTests.exe" \) \
+            -print
+
+          if ! find "$CPP_ROOT/$BUILD_DIR" \
+            -type f \
+            \( -name "runTests" -o -name "runTests.exe" \) \
+            -print -quit | grep -q .; then
+            echo "::error::Native test executable was not built."
+            exit 1
+          fi
 
       #---------------------------------------------------------------
       # 7. Resolve executable path
@@ -209,19 +225,23 @@ jobs:
           set -euo pipefail
 
           if [ "$RUNNER_OS" = "Windows" ]; then
-            APP_PATH="$CPP_ROOT/$BUILD_DIR/Release/app.exe"
+            APP_NAME="app.exe"
           else
-            APP_PATH="$CPP_ROOT/$BUILD_DIR/app"
+            APP_NAME="app"
           fi
 
-          if [ ! -f "$APP_PATH" ]; then
-            echo "::error::CLI executable not found: $APP_PATH"
+          APP_PATH="$(find "$CPP_ROOT/$BUILD_DIR" \
+            -type f \
+            -name "$APP_NAME" \
+            -print -quit)"
+
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::CLI executable not found."
             find "$CPP_ROOT/$BUILD_DIR" -maxdepth 5 -type f
             exit 1
           fi
 
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
-
           echo "CLI executable found: $APP_PATH"
 
       #---------------------------------------------------------------
@@ -250,6 +270,24 @@ jobs:
       #---------------------------------------------------------------
       # 9. Run CTest
       #---------------------------------------------------------------
+
+      - name: Validate CTest Registration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD_PATH="$CPP_ROOT/$BUILD_DIR"
+
+          echo "Registered tests:"
+          ctest --test-dir "$BUILD_PATH" -N
+
+          TEST_COUNT="$(ctest --test-dir "$BUILD_PATH" -N |
+            awk '/Total Tests:/ {print $3}')"
+
+          if [ -z "$TEST_COUNT" ] || [ "$TEST_COUNT" -eq 0 ]; then
+            echo "::error::No tests registered with CTest."
+            exit 1
+          fi
 
       - name: Run Native Test Suite
         shell: bash
