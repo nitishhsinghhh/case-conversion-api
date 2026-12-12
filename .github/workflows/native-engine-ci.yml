@@ -1,147 +1,307 @@
+
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : Cross-Platform Native C++ Engine                     */
-# COMPONENT   : cross-platform-cli-validation                        */
-# VERSION     : 1.2                                                  */
-#                                                                    */
-# DESCRIPTION : Validates the Core C++17 engine and CLI local app    */
-#               across Linux, Windows, and macOS environments.       */
-#               Enforces ABI compatibility and path integrity for    */
-#               the monorepo /backend structure.                     */
-#                                                                    */
-# SIDE EFFECTS: Swaps CMake configurations for standalone binary     */
-#               execution. Generates platform-specific test logs.    */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-14  Nitish Singh     Initial multi-OS workflow        */
-# 1.1  2026-04-15  Nitish Singh     Updated for /backend path        */
-# 1.2  2026-05-12  Nitish Singh     Refactored Header & Log Logic    */
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM   : Cross-Platform Native C++ Engine
+# COMPONENT   : cross-platform-cli-validation
+# VERSION     : 2.0
+#
+# DESCRIPTION : Validates the standalone C++ CLI application across
+#               Linux, Windows, and macOS environments.
+#               Executes native tests when registered with CTest.
+#
+# SIDE EFFECTS: Generates platform-specific build and test artifacts.
+#               Does not modify repository CMake configuration.
+#
+# LICENSE     : Apache License, Version 2.0
 #*********************************************************************/
 
-name: C++ CI CaseConversionAPI - All Platforms (Local App)
+name: "C++ CI CaseConversionAPI - Cross Platform CLI"
 
 on:
   push:
-    branches: ["main"]
+    branches:
+      - main
+
   pull_request:
-    branches: ["main"]
+    branches:
+      - main
+
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
+env:
+  CPP_ROOT: Backend/CaseConversionAPI/CppLib
+  BUILD_DIR: build
+  CXX_STANDARD: 23
+  BUILD_CONFIGURATION: Release
+
 jobs:
+
   build-and-test:
+
+    name: CLI Validation - ${{ matrix.os }}
+
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout repository
+
+      #---------------------------------------------------------------
+      # 1. Repository checkout
+      #---------------------------------------------------------------
+
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # ------------------------------------------------------------
-      # Resource Initialization & Toolchain Setup
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 2. Initialize execution logs
+      #---------------------------------------------------------------
 
       - name: Initialize Workflow Logs
         shell: bash
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"OS_VALIDATION_START\", \"os\": \"${{ matrix.os }}\"}"
+          set -euo pipefail
 
-      - name: Install compiler & CMake (Linux)
+          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          jq -nc \
+            --arg timestamp "$TIMESTAMP" \
+            --arg os "${{ matrix.os }}" \
+            '{
+              timestamp: $timestamp,
+              event: "OS_VALIDATION_START",
+              component: "cross-platform-cli",
+              os: $os,
+              status: "STARTED"
+            }'
+
+      #---------------------------------------------------------------
+      # 3. Install build dependencies
+      #---------------------------------------------------------------
+
+      - name: Install Build Tools - Linux
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake jq
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Install CMake (macOS)
+          sudo apt-get update
+
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            jq
+
+      - name: Install Build Tools - macOS
         if: runner.os == 'macOS'
-        run: brew install cmake
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Install CMake (Windows)
-        if: runner.os == 'Windows'
-        run: choco install cmake ninja --installargs 'ADD_CMAKE_TO_PATH=System' --yes
+          brew install cmake ninja jq
 
-      # ------------------------------------------------------------
-      # Pre-Build Orchestration
-      # ------------------------------------------------------------
-
-      - name: Clean build directory (Windows)
+      - name: Install Build Tools - Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (Test-Path "Backend/CaseConversionAPI/CppLib/build") {
-            Remove-Item -Recurse -Force "Backend/CaseConversionAPI/CppLib/build"
-          }
+          $ErrorActionPreference = "Stop"
 
-      - name: Use local app CMakeLists
+          choco install cmake ninja jq --yes --no-progress
+
+      #---------------------------------------------------------------
+      # 4. Validate project structure
+      #---------------------------------------------------------------
+
+      - name: Validate Native Project
         shell: bash
         run: |
-          cp Backend/CaseConversionAPI/CppLib/CMakeListsLocalApp.txt \
-             Backend/CaseConversionAPI/CppLib/CMakeLists.txt
-          echo "{\"event\": \"CLI_CONFIG_SWAP\", \"status\": \"SUCCESS\"}"
+          set -euo pipefail
 
-      # ------------------------------------------------------------
-      # Compilation Layer (Release Matrix)
-      # ------------------------------------------------------------
+          if [ ! -f "$CPP_ROOT/CMakeLists.txt" ]; then
+            echo "::error::Main CMakeLists.txt missing."
+            exit 1
+          fi
 
-      - name: Configure project
-        run: cmake -S Backend/CaseConversionAPI/CppLib -B Backend/CaseConversionAPI/CppLib/build -DCMAKE_BUILD_TYPE=Release
+          if [ ! -f "$CPP_ROOT/src/sourcecode.cpp" ]; then
+            echo "::error::CLI source file missing."
+            exit 1
+          fi
 
-      - name: Build project
-        run: cmake --build Backend/CaseConversionAPI/CppLib/build --config Release --parallel
+          echo "Native CLI source structure validated."
 
-      # ------------------------------------------------------------
-      # Execution & CLI Validation
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 5. Configure native project
+      #---------------------------------------------------------------
 
-      - name: Run app (Linux/macOS)
+      - name: Configure - Linux and macOS
         if: runner.os != 'Windows'
-        run: ./Backend/CaseConversionAPI/CppLib/build/app
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Run app (Windows)
+          cmake \
+            -S "$CPP_ROOT" \
+            -B "$CPP_ROOT/$BUILD_DIR" \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE="$BUILD_CONFIGURATION" \
+            -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+            -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DBUILD_TESTING=ON
+
+      - name: Configure - Windows
         if: runner.os == 'Windows'
-        run: ./Backend/CaseConversionAPI/CppLib/build/Release/app.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
 
-      # ------------------------------------------------------------
-      # Test Suite (CTest / GoogleTest)
-      # ------------------------------------------------------------
+          cmake `
+            -S "$env:CPP_ROOT" `
+            -B "$env:CPP_ROOT/$env:BUILD_DIR" `
+            -A x64 `
+            -DCMAKE_CXX_STANDARD=$env:CXX_STANDARD `
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON `
+            -DCMAKE_CXX_EXTENSIONS=OFF `
+            -DBUILD_TESTING=ON
 
-      - name: Run tests (Linux/macOS)
-        if: runner.os != 'Windows'
-        run: ctest --verbose --test-dir Backend/CaseConversionAPI/CppLib/build
+          if ($LASTEXITCODE -ne 0) {
+            throw "CMake configuration failed."
+          }
 
-      - name: Run tests (Windows)
-        if: runner.os == 'Windows'
-        run: ctest -C Release --verbose --output-on-failure --test-dir Backend/CaseConversionAPI/CppLib/build
+      #---------------------------------------------------------------
+      # 6. Build standalone CLI
+      #---------------------------------------------------------------
 
-      # ------------------------------------------------------------
-      # Post-Execution Governance
-      # ------------------------------------------------------------
-        
-      - name: Upload test logs
+      - name: Build CLI Application
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake \
+            --build "$CPP_ROOT/$BUILD_DIR" \
+            --config "$BUILD_CONFIGURATION" \
+            --target app \
+            --parallel 4
+
+      #---------------------------------------------------------------
+      # 7. Resolve executable path
+      #---------------------------------------------------------------
+
+      - name: Resolve CLI Executable
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            APP_PATH="$CPP_ROOT/$BUILD_DIR/Release/app.exe"
+          else
+            APP_PATH="$CPP_ROOT/$BUILD_DIR/app"
+          fi
+
+          if [ ! -f "$APP_PATH" ]; then
+            echo "::error::CLI executable not found: $APP_PATH"
+            find "$CPP_ROOT/$BUILD_DIR" -maxdepth 5 -type f
+            exit 1
+          fi
+
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+
+          echo "CLI executable found: $APP_PATH"
+
+      #---------------------------------------------------------------
+      # 8. Execute CLI application
+      #---------------------------------------------------------------
+
+      - name: Run CLI Application
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Executing native CLI application..."
+
+          "$APP_PATH"
+
+          jq -nc \
+            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            --arg os "${{ matrix.os }}" \
+            '{
+              timestamp: $timestamp,
+              event: "CLI_EXECUTION",
+              os: $os,
+              status: "PASSED"
+            }'
+
+      #---------------------------------------------------------------
+      # 9. Run CTest
+      #---------------------------------------------------------------
+
+      - name: Run Native Test Suite
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BUILD_PATH="$CPP_ROOT/$BUILD_DIR"
+
+          mkdir -p test-results
+
+          ctest \
+            --test-dir "$BUILD_PATH" \
+            -C "$BUILD_CONFIGURATION" \
+            --output-on-failure \
+            --verbose \
+            --output-junit "$GITHUB_WORKSPACE/test-results/cli-tests.xml"
+
+      #---------------------------------------------------------------
+      # 10. Upload platform-specific logs
+      #---------------------------------------------------------------
+
+      - name: Upload CLI Validation Logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-logs-${{ matrix.os }}
-          path: Backend/CaseConversionAPI/CppLib/build/Testing/Temporary/LastTest.log
+          name: cli-validation-${{ matrix.os }}
+          path: |
+            test-results/
+            ${{ env.CPP_ROOT }}/${{ env.BUILD_DIR }}/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      #---------------------------------------------------------------
+      # 11. Finalize execution
+      #---------------------------------------------------------------
 
       - name: Finalize Status
         if: always()
         shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"OS_VALIDATION_COMPLETE\", \"status\": \"${{ job.status }}\"}"
+          set -euo pipefail
+
+          jq -nc \
+            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            --arg os "${{ matrix.os }}" \
+            --arg status "$JOB_STATUS" \
+            '{
+              timestamp: $timestamp,
+              event: "OS_VALIDATION_COMPLETE",
+              component: "cross-platform-cli",
+              os: $os,
+              status: $status
+            }'

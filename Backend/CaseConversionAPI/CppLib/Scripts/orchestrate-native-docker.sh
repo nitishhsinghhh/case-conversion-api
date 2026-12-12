@@ -1,153 +1,359 @@
+
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : Native Processing Engine                             */
-# COMPONENT   : orchestrate-native-docker                            */
-# VERSION     : 1.3                                                  */
-#                                                                    */
-# DESCRIPTION : Coordinates local and containerized native build     */
-#               pipelines to produce a unified cross-platform        */
-#               binary distribution for the C++ conversion engine.   */
-#                                                                    */
-#               Orchestrates native macOS compilation, Linux         */
-#               containerized validation, Windows cross-platform     */
-#               artifact extraction, and consolidated runtime        */
-#               synchronization for downstream consumers.            */
-#                                                                    */
-# FEATURES    :                                                      */
-#               * Native macOS build orchestration                   */
-#               * Linux containerized compilation                    */
-#               * Windows cross-platform artifact generation         */
-#               * Dockerized GoogleTest execution                    */
-#               * Automated artifact extraction                      */
-#               * Cross-platform binary synchronization              */
-#               * Unified distribution directory generation          */
-#               * Repository-aware path normalization                */
-#                                                                    */
-# SIDE EFFECTS: Creates Docker images and containers on the host.    */
-#               Generates platform-specific shared libraries and     */
-#               modifies build output directories during artifact    */
-#               synchronization and cleanup operations.              */
-#                                                                    */
-# LOCATION    : Backend/CaseConversionAPI/CppLib/Scripts/            */
-#               orchestrate-native-docker.sh                         */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-05-14  Nitish Singh     Initial native orchestration     */
-#                                   workflow with Docker artifact    */
-#                                   extraction support.              */
-# 1.1  2026-05-16  Nitish Singh     Added backend root path          */
-#                                   normalization and improved       */
-#                                   Docker context handling.         */
-# 1.2  2026-05-20  Nitish Singh     Added containerized GoogleTest   */
-#                                   execution and automated binary   */
-#                                   synchronization pipeline.        */
-# 1.3  2026-05-30  Nitish Singh     Infrastructure header            */
-#                                   normalization and subsystem      */
-#                                   classification alignment.        */
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM    : Native Processing Engine
+# COMPONENT   : orchestrate-native-docker
+# VERSION     : 2.0
+#
+# DESCRIPTION : Coordinates native and containerized C++23 builds
+#               to produce a unified cross-platform distribution.
+#
+# FEATURES    :
+#               * C++23 language standard enforcement
+#               * Native macOS ARM64 compilation
+#               * Dockerized Linux AMD64 compilation
+#               * Windows MinGW cross-compilation
+#               * Dockerized GoogleTest execution
+#               * Automated artifact extraction
+#               * Cross-platform binary synchronization
+#               * Artifact validation
+#               * Failure-safe Docker cleanup
+#               * Unified distribution reporting
+#
+# LOCATION    : Backend/CaseConversionAPI/CppLib/Scripts/
+#               orchestrate-native-docker.sh
+#
+# LICENSE     : Apache License, Version 2.0
 #*********************************************************************/
 
-set -euo pipefail
+set -Eeuo pipefail
 
-# --- PATH DISCOVERY ---
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-BACKEND_ROOT=$(realpath "$SCRIPT_DIR/../../../")
-REPO_ROOT=$(realpath "$BACKEND_ROOT/..")
+#*********************************************************************/
+# 1. Configuration
+#*********************************************************************/
 
-# Configuration
-DOCKERFILE_PATH="$BACKEND_ROOT/CaseConversionAPI/CppLib/Scripts/Dockerfile"
-DIST_DIR="$BACKEND_ROOT/CaseConversionAPI/CppLib/build"
-NATIVE_SCRIPT_REL="Backend/CaseConversionAPI/CppLib/Scripts/orchestrate-native.sh"
+readonly VERSION="2.0"
+readonly CXX_STANDARD="23"
+readonly DOCKER_IMAGE="cpp-native-cross"
+readonly DOCKER_PLATFORM="linux/amd64"
 
-log_info() { echo -e "\033[0;34m[$(date +'%T')] [INFO]\033[0m $1"; }
-log_success() { echo -e "\033[0;32m[$(date +'%T')] [SUCCESS]\033[0m $1"; }
-log_error() { echo -e "\033[0;31m[$(date +'%T')] [ERROR]\033[0m $1"; }
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+MAGENTA='\033[1;35m'
+NC='\033[0m'
 
-# Move to REPO_ROOT for Docker context consistency
+timestamp() {
+    date +"%Y-%m-%d %H:%M:%S"
+}
+
+log_info() {
+    printf "${BLUE}[%s] [INFO]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_success() {
+    printf "${GREEN}[%s] [SUCCESS]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_warn() {
+    printf "${YELLOW}[%s] [WARN]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_error() {
+    printf "${RED}[%s] [ERROR]${NC} %s\n" "$(timestamp)" "$1" >&2
+}
+
+die() {
+    log_error "$1"
+    exit 1
+}
+
+#*********************************************************************/
+# 2. Path Discovery
+#*********************************************************************/
+
+SCRIPT_DIR="$(
+    cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1
+    pwd
+)"
+
+BACKEND_ROOT="$(
+    cd "$SCRIPT_DIR/../../../" >/dev/null 2>&1
+    pwd
+)"
+
+REPO_ROOT="$(
+    cd "$BACKEND_ROOT/.." >/dev/null 2>&1
+    pwd
+)"
+
+readonly CPP_ROOT="$BACKEND_ROOT/CaseConversionAPI/CppLib"
+readonly NATIVE_SCRIPT="$CPP_ROOT/Scripts/orchestrate-native.sh"
+readonly DOCKERFILE_PATH="$CPP_ROOT/Scripts/Dockerfile"
+readonly DIST_DIR="$CPP_ROOT/build"
+readonly TEMP_EXTRACT="$DIST_DIR/docker_temp"
+
+#*********************************************************************/
+# 3. Docker State & Cleanup
+#*********************************************************************/
+
+CONTAINER_ID=""
+
+cleanup() {
+    local exit_code=$?
+
+    trap - EXIT
+
+    if [[ -n "$CONTAINER_ID" ]]; then
+        log_info "Cleaning up temporary Docker container..."
+
+        docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
+        CONTAINER_ID=""
+    fi
+
+    if [[ -d "$TEMP_EXTRACT" ]]; then
+        rm -rf "$TEMP_EXTRACT"
+    fi
+
+    if [[ "$exit_code" -ne 0 ]]; then
+        log_error "Docker orchestration failed with exit code $exit_code."
+    fi
+
+    exit "$exit_code"
+}
+
+trap cleanup EXIT
+
+#*********************************************************************/
+# 4. Environment Validation
+#*********************************************************************/
+
+log_info "Starting C++${CXX_STANDARD} Docker orchestration v${VERSION}..."
+
+[[ -d "$CPP_ROOT" ]] ||
+    die "C++ project directory not found: $CPP_ROOT"
+
+[[ -f "$NATIVE_SCRIPT" ]] ||
+    die "Native orchestration script not found: $NATIVE_SCRIPT"
+
+[[ -f "$DOCKERFILE_PATH" ]] ||
+    die "Dockerfile not found: $DOCKERFILE_PATH"
+
+command -v cmake >/dev/null 2>&1 ||
+    die "CMake is not installed."
+
+command -v docker >/dev/null 2>&1 ||
+    die "Docker is not installed."
+
+docker info >/dev/null 2>&1 ||
+    die "Docker daemon is unavailable. Start Docker Desktop or the Docker service."
+
+mkdir -p "$DIST_DIR"
+
+log_success "Workspace validation completed."
+log_info "Repository root: $REPO_ROOT"
+log_info "C++ root: $CPP_ROOT"
+log_info "Distribution: $DIST_DIR"
+
+#*********************************************************************/
+# 5. Native macOS Build
+#*********************************************************************/
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+
+    log_info "===== STEP 1: Native macOS ARM64 Build ====="
+
+    chmod +x "$NATIVE_SCRIPT"
+
+    if bash "$NATIVE_SCRIPT" macos-latest; then
+        log_success "macOS C++${CXX_STANDARD} build completed."
+    else
+        die "Native macOS build failed."
+    fi
+
+else
+    log_warn "Non-macOS host detected. Native macOS build skipped."
+fi
+
+#*********************************************************************/
+# 6. Docker Cross-Platform Build
+#*********************************************************************/
+
+log_info "===== STEP 2: Docker Cross-Platform Build ====="
+
 cd "$REPO_ROOT"
 
-# --- STEP 1: LOCAL MACOS BUILD ---
-if [[ "$(uname)" == "Darwin" ]]; then
-    log_info "MacOS detected. Running local native build & tests..."
-    
-    if bash "$NATIVE_SCRIPT_REL" macos-latest; then
-        log_success "MacOS Local Build & Testing Complete."
-    else
-        log_error "MacOS Local Build failed. Check native logs."
-        exit 1
-    fi
-else
-    log_info "Non-MacOS environment. Skipping local macos-latest target."
-fi
+log_info "Building Docker image: $DOCKER_IMAGE"
+log_info "Docker platform: $DOCKER_PLATFORM"
+log_info "C++ standard: C++${CXX_STANDARD}"
 
-# --- STEP 2: DOCKER CROSS-BUILD (LINUX & WINDOWS) ---
-log_info "Initiating Docker Build for Linux (.so) and Windows (.dll)..."
-
-if docker build \
+docker build \
     --progress=plain \
-    --platform linux/amd64 \
-    -t cpp-native-cross \
-    -f "$DOCKERFILE_PATH" .; then
+    --platform "$DOCKER_PLATFORM" \
+    --build-arg "CXX_STANDARD=$CXX_STANDARD" \
+    --build-arg "CMAKE_CXX_STANDARD=$CXX_STANDARD" \
+    -t "$DOCKER_IMAGE" \
+    -f "$DOCKERFILE_PATH" \
+    .
 
-    # 1. Run Linux Tests
-    log_info "Running C++ Core GoogleTest suite inside Linux Container Environment..."
-    if docker run --rm cpp-native-cross /src/Backend/CaseConversionAPI/CppLib/build/ubuntu-latest/runTests; then
-        log_success "Linux (Ubuntu) Container Core Tests Passed Successfully."
-    else
-        log_error "Linux Core Tests Failed within the container context."
-        exit 1
-    fi
+log_success "Docker image built successfully."
 
-    # 3. Extract and Sync Artifacts
-    log_info "Extracting virtual artifacts from Docker..."
-    CONTAINER_ID=$(docker create cpp-native-cross)
-    TEMP_EXTRACT="$DIST_DIR/docker_temp"
-    mkdir -p "$TEMP_EXTRACT"
-    
-    docker cp "$CONTAINER_ID:/src/Backend/CaseConversionAPI/CppLib/build/." "$TEMP_EXTRACT/"
-    docker rm "$CONTAINER_ID"
+#*********************************************************************/
+# 7. Linux GoogleTest Validation
+#*********************************************************************/
 
-    log_info "Syncing cross-platform target folders..."
-    
-    # Sync Linux
-    if [ -d "$TEMP_EXTRACT/ubuntu-latest" ]; then
-        mkdir -p "$DIST_DIR/ubuntu-latest"
-        cp "$TEMP_EXTRACT/ubuntu-latest/libProcessStringDLL.so" "$DIST_DIR/ubuntu-latest/"
-        log_success "Artifact Secured: ubuntu-latest/libProcessStringDLL.so"
-    fi
+log_info "===== STEP 3: Linux GoogleTest Validation ====="
 
-    # Sync Windows
-    if [ -d "$TEMP_EXTRACT/windows-latest" ]; then
-        mkdir -p "$DIST_DIR/windows-latest"
-        cp "$TEMP_EXTRACT/windows-latest/libProcessStringDLL.dll" "$DIST_DIR/windows-latest/"
-        log_success "Artifact Secured: windows-latest/libProcessStringDLL.dll"
-    fi
+readonly LINUX_TEST_BIN="/src/Backend/CaseConversionAPI/CppLib/build/ubuntu-latest/runTests"
 
-    # 4. Final Cleanup
-    rm -rf "$TEMP_EXTRACT"
-    docker rmi cpp-native-cross
+if docker run --rm \
+    --platform "$DOCKER_PLATFORM" \
+    "$DOCKER_IMAGE" \
+    "$LINUX_TEST_BIN"; then
+
+    log_success "Linux GoogleTest suite passed."
+
 else
-    log_error "Docker build failed. Check Dockerfile and native toolchains."
-    exit 1
+    die "Linux GoogleTest execution failed."
 fi
 
-# --- FINAL STATUS REPORT ---
-echo -e "\n\033[1;35m--- Build Status Summary ---\033[0m"
-[ -f "$DIST_DIR/macos-latest/libProcessStringDLL.dylib" ] && echo -e "  [✔] macos-latest   (.dylib)" || echo -e "  [ ] macos-latest   (Skipped/Missing)"
-[ -f "$DIST_DIR/ubuntu-latest/libProcessStringDLL.so" ]    && echo -e "  [✔] ubuntu-latest  (.so)"    || echo -e "  [✘] ubuntu-latest  (Missing)"
-[ -f "$DIST_DIR/windows-latest/libProcessStringDLL.dll" ]   && echo -e "  [✔] windows-latest (.dll)"   || echo -e "  [✘] windows-latest (Missing)"
-echo -e "\033[1;35m----------------------------\033[0m"
+#*********************************************************************/
+# 8. Container Artifact Extraction
+#*********************************************************************/
 
-log_info "All native artifacts are synchronized in: $DIST_DIR"
+log_info "===== STEP 4: Extracting Build Artifacts ====="
+
+mkdir -p "$TEMP_EXTRACT"
+
+CONTAINER_ID="$(docker create \
+    --platform "$DOCKER_PLATFORM" \
+    "$DOCKER_IMAGE")"
+
+[[ -n "$CONTAINER_ID" ]] ||
+    die "Failed to create temporary Docker container."
+
+docker cp \
+    "$CONTAINER_ID:/src/Backend/CaseConversionAPI/CppLib/build/." \
+    "$TEMP_EXTRACT/"
+
+docker rm "$CONTAINER_ID" >/dev/null
+
+CONTAINER_ID=""
+
+log_success "Docker artifacts extracted."
+
+#*********************************************************************/
+# 9. Linux Artifact Synchronization
+#*********************************************************************/
+
+log_info "===== STEP 5: Linux Artifact Synchronization ====="
+
+readonly LINUX_SOURCE="$TEMP_EXTRACT/ubuntu-latest/libProcessStringDLL.so"
+readonly LINUX_DEST="$DIST_DIR/ubuntu-latest"
+
+[[ -f "$LINUX_SOURCE" ]] ||
+    die "Linux shared library not found: $LINUX_SOURCE"
+
+mkdir -p "$LINUX_DEST"
+
+cp "$LINUX_SOURCE" "$LINUX_DEST/"
+
+log_success "Linux artifact synchronized: libProcessStringDLL.so"
+
+#*********************************************************************/
+# 10. Windows Artifact Synchronization
+#*********************************************************************/
+
+log_info "===== STEP 6: Windows Artifact Synchronization ====="
+
+readonly WINDOWS_SOURCE="$TEMP_EXTRACT/windows-latest/libProcessStringDLL.dll"
+readonly WINDOWS_DEST="$DIST_DIR/windows-latest"
+
+[[ -f "$WINDOWS_SOURCE" ]] ||
+    die "Windows DLL not found: $WINDOWS_SOURCE"
+
+mkdir -p "$WINDOWS_DEST"
+
+cp "$WINDOWS_SOURCE" "$WINDOWS_DEST/"
+
+log_success "Windows artifact synchronized: libProcessStringDLL.dll"
+
+#*********************************************************************/
+# 11. macOS Artifact Validation
+#*********************************************************************/
+
+log_info "===== STEP 7: macOS Artifact Validation ====="
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+
+    readonly MACOS_ARTIFACT="$DIST_DIR/macos-latest/libProcessStringDLL.dylib"
+
+    [[ -f "$MACOS_ARTIFACT" ]] ||
+        die "macOS dynamic library not found: $MACOS_ARTIFACT"
+
+    log_success "macOS artifact validated."
+
+else
+    log_warn "macOS artifact validation skipped on non-macOS host."
+fi
+
+#*********************************************************************/
+# 12. Artifact Validation
+#*********************************************************************/
+
+log_info "===== STEP 8: Final Distribution Validation ====="
+
+validate_artifact() {
+    local artifact="$1"
+    local description="$2"
+
+    if [[ -f "$artifact" && -s "$artifact" ]]; then
+        log_success "$description: $(du -h "$artifact" | awk '{print $1}')"
+    else
+        log_error "$description is missing or empty: $artifact"
+        return 1
+    fi
+}
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    validate_artifact \
+        "$DIST_DIR/macos-latest/libProcessStringDLL.dylib" \
+        "macOS ARM64 library"
+fi
+
+validate_artifact \
+    "$DIST_DIR/ubuntu-latest/libProcessStringDLL.so" \
+    "Linux shared library"
+
+validate_artifact \
+    "$DIST_DIR/windows-latest/libProcessStringDLL.dll" \
+    "Windows dynamic library"
+
+#*********************************************************************/
+# 13. Final Distribution Report
+#*********************************************************************/
+
+echo
+printf "${MAGENTA}============================================${NC}\n"
+printf "${MAGENTA}       C++23 BUILD STATUS SUMMARY           ${NC}\n"
+printf "${MAGENTA}============================================${NC}\n"
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    echo "[PASS] macos-latest    (.dylib)"
+else
+    echo "[SKIP] macos-latest    (Non-macOS host)"
+fi
+
+echo "[PASS] ubuntu-latest   (.so)"
+echo "[PASS] windows-latest  (.dll)"
+
+printf "${MAGENTA}============================================${NC}\n"
+
+log_success "C++${CXX_STANDARD} cross-platform build completed."
+log_info "Distribution directory: $DIST_DIR"
+
+# Docker image is retained for subsequent runs.
+log_info "Docker image retained: $DOCKER_IMAGE"

@@ -1,183 +1,363 @@
+
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : .NET + API Integration Tests (Multi-Platform)        */
-# COMPONENT   : dotnet-integration-Tests                             */
-# VERSION     : 1.7                                                  */
-#                                                                    */
-# DESCRIPTION : Validates the P/Invoke bridge and API logic across   */
-#               Ubuntu, macOS, and Windows environments. Ensures     */
-#               ABI compatibility between Native and Managed layers. */
-#                                                                    */
-# SIDE EFFECTS: Generates test execution logs in structured JSON.    */
-#               Injects OS-specific shared libraries into artifacts. */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-14  Nitish Singh     Initial .NET Integration CI      */
-# 1.1  2026-04-15  Nitish Singh     Updated for /backend path        */
-# 1.2  2026-04-17  Nitish Singh     Multi-Platform Matrix Fix        */
-# 1.3  2026-04-24  Nitish Singh     Standardized Header & Env        */
-# 1.4  2026-05-01  Nitish Singh     Added path filters               */
-# 1.5  2026-05-07  Nitish Singh     Path Var Hoisting & Cleanup      */
-# 1.6  2026-05-07  Nitish Singh     DllNotFound Path Fix             */
-# 1.7  2026-05-12  Nitish Singh     Refactored Header & Log Logic    */
-#*********************************************************************/
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM    : .NET + API Integration Tests (Multi-Platform)
+# COMPONENT   : dotnet-integration-tests
+# VERSION     : 2.0
+#
+# DESCRIPTION : Validates the native C++23 P/Invoke bridge and managed
+#               integration across Ubuntu, macOS, and Windows.
+#
+# LICENSE     : Apache License, Version 2.0
+#*********************************************************************
 
 name: ".NET Integration Tests"
 
 on:
   push:
-    branches: ["main"]
-    paths: &shared_paths
+    branches:
+      - main
+    paths:
       - 'Backend/CaseConversionAPI/CppLib/**'
       - 'Backend/CaseConversionAPI/DotNetAPI/**'
       - 'Backend/CaseConversionAPI/Tests/DotNetTests/**'
       - '.github/workflows/dotnet-integration-tests.yml'
+
   pull_request:
-    branches: ["main"]
-    paths: *shared_paths
+    branches:
+      - main
+    paths:
+      - 'Backend/CaseConversionAPI/CppLib/**'
+      - 'Backend/CaseConversionAPI/DotNetAPI/**'
+      - 'Backend/CaseConversionAPI/Tests/DotNetTests/**'
+      - '.github/workflows/dotnet-integration-tests.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
-  CPP_LIB_DIR: "Backend/CaseConversionAPI/CppLib"
-  DOTNET_TEST_DIR: "Backend/CaseConversionAPI/Tests/DotNetTests"
-  # Point this directly to the Test project's release output context
-  DOTNET_TEST_BIN_REL: "bin/Release/net8.0"
+  CPP_LIB_DIR: Backend/CaseConversionAPI/CppLib
+  DOTNET_TEST_DIR: Backend/CaseConversionAPI/Tests/DotNetTests
+  DOTNET_CONFIGURATION: Release
+  DOTNET_FRAMEWORK: net8.0
+  NATIVE_TARGET: ProcessStringDLL
 
 jobs:
+
+  # -------------------------------------------------------------------
+  # Multi-platform native + managed integration tests
+  # -------------------------------------------------------------------
+
   test:
-    name: Test on ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            lib_ext: "*.so"
-            target_name: "libProcessStringDLL.so"
-          - os: macos-latest
-            lib_ext: "*.dylib"
-            target_name: "libProcessStringDLL.dylib"
-          - os: windows-latest
-            lib_ext: "*.dll"
-            target_name: "libProcessStringDLL.dll"
+
+    name: Integration Tests (${{ matrix.os }})
+
     runs-on: ${{ matrix.os }}
 
+    timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+
+          - os: ubuntu-latest
+            native_library: libProcessStringDLL.so
+
+          - os: macos-latest
+            native_library: libProcessStringDLL.dylib
+
+          - os: windows-latest
+            native_library: ProcessStringDLL.dll
+
     steps:
-      - name: Checkout code
+
+      # ---------------------------------------------------------------
+      # Checkout
+      # ---------------------------------------------------------------
+
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # ------------------------------------------------------------
-      # Resource Initialization & Structured Logging
-      # ------------------------------------------------------------
-      
+      # ---------------------------------------------------------------
+      # Initialize structured logging
+      # ---------------------------------------------------------------
+
       - name: Initialize Workflow Logs
         shell: bash
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          log_event() {
-            jq -n \
-              --arg ts "$TIMESTAMP" \
-              --arg os "${{ matrix.os }}" \
-              --arg lvl "$1" \
-              --arg msg "$2" \
-              '{timestamp: $ts, runner_os: $os, level: $lvl, component: "integration-tests", message: $msg}' -c
-          }
-          log_event "INFO" "Initializing Multi-Platform Test Matrix"
+          set -euo pipefail
 
-      - name: Setup .NET Environment
+          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          jq -nc \
+            --arg timestamp "$TIMESTAMP" \
+            --arg os "${{ matrix.os }}" \
+            '{
+              timestamp: $timestamp,
+              runner_os: $os,
+              level: "INFO",
+              component: "integration-tests",
+              message: "Initializing multi-platform integration tests"
+            }'
+
+      # ---------------------------------------------------------------
+      # Install .NET SDK
+      # ---------------------------------------------------------------
+
+      - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: '8.0.x'
 
-      - name: Cache NuGet packages
+      # ---------------------------------------------------------------
+      # Cache NuGet packages
+      # ---------------------------------------------------------------
+
+      - name: Cache NuGet Packages
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
-          restore-keys: ${{ runner.os }}-nuget-
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
 
-      # ------------------------------------------------------------
-      # Native Layer Build (C++17)
-      # ------------------------------------------------------------
+      # ---------------------------------------------------------------
+      # Native C++23 build - Ubuntu and macOS
+      # ---------------------------------------------------------------
 
-      - name: Build C++ Library (Unix)
+      - name: Configure Native C++23 Build (Unix)
         if: runner.os != 'Windows'
         working-directory: ${{ env.CPP_LIB_DIR }}
-        run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release --parallel
-
-      - name: Build C++ Library (Windows)
-        if: runner.os == 'Windows'
-        working-directory: ${{ env.CPP_LIB_DIR }}
-        run: |
-          cmake -S . -B build `
-                -DCMAKE_BUILD_TYPE=Release `
-                -DPROCESSSTRING_EXPORTS=ON `
-                -D_CRT_SECURE_NO_WARNINGS=ON `
-                -G "Visual Studio 17 2022" -A x64
-          cmake --build build --config Release --parallel
-
-      # ------------------------------------------------------------
-      # Managed Layer Build & ABI Bridge Injection
-      # ------------------------------------------------------------
-
-      - name: Build .NET Tests
-        working-directory: ${{ env.DOTNET_TEST_DIR }}
-        run: |
-          dotnet restore
-          dotnet build --configuration Release
-
-      - name: Inject Native Library (ABI Bridge)
         shell: bash
         run: |
-          # Target the actual test execution directory directly
-          FULL_DEST="${{ env.DOTNET_TEST_DIR }}/${{ env.DOTNET_TEST_BIN_REL }}/"
-          mkdir -p "$FULL_DEST"
-          
-          # Find and inject OS-specific binary
-          LIB_FILE=$(find ${{ env.CPP_LIB_DIR }} -name "${{ matrix.lib_ext }}" | head -n 1)
-          TARGET_NAME=${{ matrix.target_name }}
-          
-          cp "$LIB_FILE" "$FULL_DEST$TARGET_NAME"
-          cp "$LIB_FILE" "${{ env.DOTNET_TEST_DIR }}/$TARGET_NAME"
-          
-          echo "{\"event\": \"ARTIFACT_INJECTION\", \"source\": \"$LIB_FILE\", \"target\": \"$TARGET_NAME\"}"
+          set -euo pipefail
 
-      # ------------------------------------------------------------
-      # Test Execution & Telemetry
-      # ------------------------------------------------------------
-        
-      - name: Run Integration Tests
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=23 \
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+            -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Build Native Library (Unix)
+        if: runner.os != 'Windows'
+        working-directory: ${{ env.CPP_LIB_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake --build build \
+            --config Release \
+            --target ProcessStringDLL \
+            --parallel 4
+
+      # ---------------------------------------------------------------
+      # Native C++23 build - Windows
+      # ---------------------------------------------------------------
+
+      - name: Configure Native C++23 Build (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.CPP_LIB_DIR }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          cmake -S . -B build `
+            -A x64 `
+            -DCMAKE_CXX_STANDARD=23 `
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON `
+            -DCMAKE_CXX_EXTENSIONS=OFF `
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "CMake configuration failed."
+          }
+
+      - name: Build Native Library (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.CPP_LIB_DIR }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          cmake --build build `
+            --config Release `
+            --target ProcessStringDLL `
+            --parallel 4
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Native C++ build failed."
+          }
+
+      # ---------------------------------------------------------------
+      # Verify native artifact
+      # ---------------------------------------------------------------
+
+      - name: Locate Native Library
+        id: native
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SEARCH_DIR="${CPP_LIB_DIR}/build"
+          LIBRARY_NAME="${{ matrix.native_library }}"
+
+          if [ ! -d "$SEARCH_DIR" ]; then
+            echo "::error::Native build directory does not exist."
+            exit 1
+          fi
+
+          LIB_FILE="$(find "$SEARCH_DIR" \
+            -type f \
+            -name "$LIBRARY_NAME" \
+            -print -quit)"
+
+          if [ -z "$LIB_FILE" ]; then
+            echo "::error::Native library not found: $LIBRARY_NAME"
+            echo "Build directory contents:"
+            find "$SEARCH_DIR" -maxdepth 5 -type f
+            exit 1
+          fi
+
+          echo "library_path=$LIB_FILE" >> "$GITHUB_OUTPUT"
+
+          echo "Native library located:"
+          ls -lh "$LIB_FILE"
+
+      # ---------------------------------------------------------------
+      # Build managed integration tests
+      # ---------------------------------------------------------------
+
+      - name: Restore .NET Dependencies
+        working-directory: ${{ env.DOTNET_TEST_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore
+
+      - name: Build .NET Integration Tests
+        working-directory: ${{ env.DOTNET_TEST_DIR }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          dotnet build \
+            --configuration "$DOTNET_CONFIGURATION" \
+            --no-restore
+
+      # ---------------------------------------------------------------
+      # Inject native library into test output
+      # ---------------------------------------------------------------
+
+      - name: Inject Native Library (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEST="${DOTNET_TEST_DIR}/bin/${DOTNET_CONFIGURATION}/${DOTNET_FRAMEWORK}"
+
+          if [ ! -d "$DEST" ]; then
+            echo "::error::Test output directory not found: $DEST"
+            exit 1
+          fi
+
+          cp "${{ steps.native.outputs.library_path }}" "$DEST/"
+
+          echo "Injected native library:"
+          ls -lh "$DEST/${{ matrix.native_library }}"
+
+      - name: Inject Native Library (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $destination = Join-Path `
+            $env:DOTNET_TEST_DIR `
+            "bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
+
+          if (-not (Test-Path $destination)) {
+            throw "Test output directory not found: $destination"
+          }
+
+          Copy-Item `
+            -Path "${{ steps.native.outputs.library_path }}" `
+            -Destination $destination `
+            -Force
+
+          Get-Item "$destination/${{ matrix.native_library }}" |
+            Format-List Name, Length, FullName
+
+      # ---------------------------------------------------------------
+      # Execute integration tests
+      # ---------------------------------------------------------------
+
+      - name: Run Integration Tests (Unix)
+        if: runner.os != 'Windows'
         working-directory: ${{ env.DOTNET_TEST_DIR }}
         shell: bash
         env:
-          OTEL_SERVICE_NAME: "CaseConversion-Test-Runner"
-          # Informs Linux where to find unlinked shared libraries at runtime
-          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}:${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
-          # Informs macOS where to find unlinked shared libraries at runtime
-          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}:${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
+          OTEL_SERVICE_NAME: CaseConversion-Test-Runner
+          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
         run: |
-          if [ "${{ runner.os }}" == "Windows" ]; then
-            export PATH="$PATH:$(pwd)"
-          fi
-          dotnet test --no-build --configuration Release --verbosity normal
+          set -euo pipefail
 
-      - name: Finalize Status
+          dotnet test \
+            --no-build \
+            --no-restore \
+            --configuration "$DOTNET_CONFIGURATION" \
+            --logger "console;verbosity=normal"
+
+      - name: Run Integration Tests (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.DOTNET_TEST_DIR }}
+        shell: pwsh
+        env:
+          OTEL_SERVICE_NAME: CaseConversion-Test-Runner
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $nativeDirectory = Join-Path `
+            $env:GITHUB_WORKSPACE `
+            "$env:DOTNET_TEST_DIR/bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
+
+          $env:PATH = "$nativeDirectory;$env:PATH"
+
+          dotnet test `
+            --no-build `
+            --no-restore `
+            --configuration $env:DOTNET_CONFIGURATION `
+            --logger "console;verbosity=normal"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows integration tests failed."
+          }
+
+      # ---------------------------------------------------------------
+      # Finalize structured workflow status
+      # ---------------------------------------------------------------
+
+      - name: Finalize Workflow Status
         if: always()
         shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          jq -n \
-            --arg ts "$TIMESTAMP" \
-            --arg st "${{ job.status }}" \
-            '{timestamp: $ts, event: "PLATFORM_TEST_COMPLETE", status: $st}' -c
+          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          jq -nc \
+            --arg timestamp "$TIMESTAMP" \
+            --arg status "$JOB_STATUS" \
+            --arg os "${{ matrix.os }}" \
+            '{
+              timestamp: $timestamp,
+              event: "PLATFORM_TEST_COMPLETE",
+              runner_os: $os,
+              status: $status
+            }'

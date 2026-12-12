@@ -1,35 +1,17 @@
+
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : Docker Orchestration & Image Distribution            */
-# COMPONENT   : docker-hub-distribution                              */
-# VERSION     : 1.5                                                  */
-#                                                                    */
-# DESCRIPTION : Packages the CaseConversionAPI ecosystem into        */
-#               separate Backend and Frontend images for DockerHub.  */
-#               Utilizes GHA caching and Buildx for optimized        */
-#               delivery cycles.                                     */
-#                                                                    */
-# SIDE EFFECTS: Pushes high-fidelity images to DockerHub on main     */
-#               merges. Generates SBOM and provenance attestations.  */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-14  Nitish Singh     Initial Docker Hub Workflow      */
-# 1.1  2026-04-15  Nitish Singh     Updated for Monorepo Paths       */
-# 1.2  2026-04-24  Nitish Singh     Standardized Header & Naming     */
-# 1.3  2026-05-01  Nitish Singh     Added PR safety & name sync      */
-# 1.4  2026-05-07  Nitish Singh     Added Parallel Build Matrix      */
-# 1.5  2026-05-12  Nitish Singh     Refactored Header & Log Logic    */
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM   : Docker Orchestration & Image Distribution
+# COMPONENT   : docker-hub-distribution
+# VERSION     : 2.0
+#
+# DESCRIPTION : Builds and distributes Backend and Frontend images
+#               to Docker Hub using Docker Buildx, GHA caching,
+#               SBOM generation, and provenance attestations.
+#
+# BACKEND     : .NET 11 + C++23
+# FRONTEND    : Dockerized frontend application
+#
 #*********************************************************************/
 
 name: "Docker Hub Distribution"
@@ -37,73 +19,117 @@ name: "Docker Hub Distribution"
 on:
   push:
     branches: ["main"]
-    paths: &shared_paths
+    paths:
       - "Backend/**"
       - "Frontend/**"
       - ".github/workflows/docker-hub-distribution.yml"
+
   pull_request:
     branches: ["main"]
-    paths: *shared_paths
+    paths:
+      - "Backend/**"
+      - "Frontend/**"
+      - ".github/workflows/docker-hub-distribution.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-hub-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BACKEND_IMAGE: nitishhsinghhh/word-case-api
+  FRONTEND_IMAGE: nitishhsinghhh/word-case-ui
+  DOTNET_VERSION: "11.0.x"
+  DOTNET_TFM: "net11.0"
+  CXX_STANDARD: "23"
 
 jobs:
   docker:
+    name: "Build and Distribute Docker Images"
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout repo
+      # ------------------------------------------------------------
+      # Checkout
+      # ------------------------------------------------------------
+
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       # ------------------------------------------------------------
-      # Resource Initialization & Structured Logging
+      # Initialization
       # ------------------------------------------------------------
 
       - name: Initialize Workflow Logs
+        shell: bash
         run: |
+          set -euo pipefail
+
           TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          REPO="${{ github.repository }}"
-          
-          log_event() {
-            local level=$1
-            local stage=$2
-            local message=$3
-            jq -n \
-              --arg ts "$TIMESTAMP" \
-              --arg repo "$REPO" \
-              --arg lvl "$level" \
-              --arg stg "$stage" \
-              --arg msg "$message" \
-              '{timestamp: $ts, repository: $repo, level: $lvl, stage: $stg, message: $msg}' -c
-          }
-          
-          log_event "INFO" "INIT" "Starting Docker Distribution Pipeline for $REPO"
+
+          jq -n -c \
+            --arg timestamp "${TIMESTAMP}" \
+            --arg repository "${GITHUB_REPOSITORY}" \
+            --arg event "${GITHUB_EVENT_NAME}" \
+            --arg ref "${GITHUB_REF}" \
+            '{
+              timestamp: $timestamp,
+              repository: $repository,
+              event: $event,
+              ref: $ref,
+              stage: "DOCKER_DISTRIBUTION_START"
+            }'
+
+          echo "Backend target: .NET ${DOTNET_VERSION}, ${DOTNET_TFM}, C++${CXX_STANDARD}"
+          echo "Frontend image: ${FRONTEND_IMAGE}"
 
       # ------------------------------------------------------------
-      # Metadata Extraction & Builder Setup
+      # Docker Buildx
       # ------------------------------------------------------------
-
-      - name: Extract Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            nitishhsinghhh/word-case-api
-            nitishhsinghhh/word-case-ui
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=sha,format=short
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
       # ------------------------------------------------------------
-      # Registry Authentication (Conditional)
+      # Backend Image Metadata
       # ------------------------------------------------------------
 
-      - name: Login to DockerHub
+      - name: Extract Backend Docker Metadata
+        id: backend-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.BACKEND_IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # ------------------------------------------------------------
+      # Frontend Image Metadata
+      # ------------------------------------------------------------
+
+      - name: Extract Frontend Docker Metadata
+        id: frontend-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.FRONTEND_IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # ------------------------------------------------------------
+      # Registry Authentication
+      # ------------------------------------------------------------
+
+      - name: Login to Docker Hub
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
@@ -111,51 +137,100 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       # ------------------------------------------------------------
-      # Backend Compilation & Layer Distribution
+      # Backend Build and Distribution
       # ------------------------------------------------------------
 
-      - name: Build and Push Backend
-        uses: docker/build-push-action@v5
+      - name: Build and Push Backend Image
+        id: backend-build
+        uses: docker/build-push-action@v6
         with:
-          context: . 
+          context: .
           file: ./Backend/Dockerfile
+
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            nitishhsinghhh/word-case-api:latest
-            nitishhsinghhh/word-case-api:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: true
+
+          tags: ${{ steps.backend-meta.outputs.tags }}
+          labels: ${{ steps.backend-meta.outputs.labels }}
+
+          build-args: |
+            DOTNET_VERSION=${{ env.DOTNET_VERSION }}
+            DOTNET_TFM=${{ env.DOTNET_TFM }}
+            CXX_STANDARD=${{ env.CXX_STANDARD }}
+
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+
+          provenance: mode=max
           sbom: true
 
       # ------------------------------------------------------------
-      # Frontend Compilation & Layer Distribution
+      # Frontend Build and Distribution
       # ------------------------------------------------------------
 
-      - name: Build and Push Frontend
-        uses: docker/build-push-action@v5
+      - name: Build and Push Frontend Image
+        id: frontend-build
+        uses: docker/build-push-action@v6
         with:
           context: ./Frontend
           file: ./Frontend/Dockerfile
+
           push: ${{ github.event_name != 'pull_request' }}
-          tags: |
-            nitishhsinghhh/word-case-ui:latest
-            nitishhsinghhh/word-case-ui:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          provenance: true
+
+          tags: ${{ steps.frontend-meta.outputs.tags }}
+          labels: ${{ steps.frontend-meta.outputs.labels }}
+
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+          provenance: mode=max
           sbom: true
 
       # ------------------------------------------------------------
-      # Final Status Reporting
+      # Build Summary
       # ------------------------------------------------------------
 
-      - name: Finalize Logs
+      - name: Report Image Build Results
         if: always()
+        shell: bash
+        env:
+          BACKEND_DIGEST: ${{ steps.backend-build.outputs.digest }}
+          FRONTEND_DIGEST: ${{ steps.frontend-build.outputs.digest }}
+          BACKEND_TAGS: ${{ steps.backend-meta.outputs.tags }}
+          FRONTEND_TAGS: ${{ steps.frontend-meta.outputs.tags }}
         run: |
-          STATUS="${{ job.status }}"
+          set -euo pipefail
+
+          echo "Backend image: ${BACKEND_IMAGE}"
+          echo "Backend digest: ${BACKEND_DIGEST:-not-generated}"
+          echo "Backend tags:"
+          printf '%s\n' "${BACKEND_TAGS:-none}"
+
+          echo "Frontend image: ${FRONTEND_IMAGE}"
+          echo "Frontend digest: ${FRONTEND_DIGEST:-not-generated}"
+          echo "Frontend tags:"
+          printf '%s\n' "${FRONTEND_TAGS:-none}"
+
+      # ------------------------------------------------------------
+      # Final Status
+      # ------------------------------------------------------------
+
+      - name: Finalize Workflow Logs
+        if: always()
+        shell: bash
+        run: |
           TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          jq -n \
-            --arg ts "$TIMESTAMP" \
-            --arg st "$STATUS" \
-            '{timestamp: $ts, event: "WORKFLOW_COMPLETE", status: $st, engine: "docker-buildx"}' -c
+          STATUS="${{ job.status }}"
+
+          jq -n -c \
+            --arg timestamp "${TIMESTAMP}" \
+            --arg status "${STATUS}" \
+            --arg backend "${BACKEND_IMAGE}" \
+            --arg frontend "${FRONTEND_IMAGE}" \
+            '{
+              timestamp: $timestamp,
+              event: "DOCKER_DISTRIBUTION_COMPLETE",
+              status: $status,
+              backend_image: $backend,
+              frontend_image: $frontend,
+              build_engine: "docker-buildx"
+            }'

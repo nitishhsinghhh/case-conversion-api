@@ -1,3 +1,4 @@
+
 # -----------------------------------------------------------------------------
 # Microsoft Azure Container Registry / .NET Microservices Template
 # Project:     Hardware-Aware Case Conversion Engine
@@ -7,48 +8,93 @@
 # VERSION HISTORY
 # Version | Date       | Author       | Description
 # --------|------------|--------------|----------------------------------------
-# 1.0.0   | 2026-05-14 | Nitish Singh | Initial Orchestration Layer.
-# 1.1.0   | 2026-05-14 | Nitish Singh | Integrated MinGW-w64 for Windows cross-builds.
-# 1.2.0   | 2026-05-30 | Nitish Singh | Added Wine + Xvfb validation pipeline for
-#                                     | Windows GoogleTest execution inside Linux
-#                                     | containers with cross-platform verification.
+# 1.0.0   | 2026-05-14 | Nitish Singh | Initial orchestration layer.
+# 1.1.0   | 2026-05-14 | Nitish Singh | Integrated MinGW-w64 cross-builds.
+# 1.2.0   | 2026-05-30 | Nitish Singh | Added Wine + Xvfb Windows test validation.
+# 1.3.0   | 2026-12-12 | Nitish Singh | Added explicit C++23 configuration.
+# 1.3.1   | 2026-12-12 | Nitish Singh | Fixed Dockerfile SHELL instruction order.
 # -----------------------------------------------------------------------------
 # ARCHITECTURAL STRATEGY:
-# * Headless Build Vessel: Designed to output binaries, not to run as a service.
-# * Cross-Compilation: Leverages MinGW-w64 to target Windows from a Linux host.
-# * Artifact Extraction: Exposes the build directory for host-side consumption.
+# * Headless Build Vessel: Produces binaries, not a running service.
+# * Cross-Compilation: MinGW-w64 targets Windows from Linux.
+# * C++ Standard: Requires ISO C++23 through CMake configuration.
+# * Validation: Executes Windows GoogleTests through Wine + Xvfb.
+# * Artifact Extraction: Exposes build artifacts for host-side consumption.
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# GLOBAL BUILD ARGUMENTS
 # -----------------------------------------------------------------------------
 
 ARG TARGET_PLATFORM=linux/amd64
+ARG CXX_STANDARD=23
+
+# -----------------------------------------------------------------------------
+# STAGE 1: BUILD ENVIRONMENT
+# -----------------------------------------------------------------------------
+
 FROM --platform=${TARGET_PLATFORM} mcr.microsoft.com/dotnet/sdk:8.0 AS build-env
 
-# Install C++ Native Toolchains, Wine, and Xvfb for testing
+# Bash with pipefail ensures pipeline failures are propagated.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+ARG CXX_STANDARD=23
+
+ENV CXX_STANDARD=${CXX_STANDARD}
+ENV CMAKE_CXX_STANDARD=${CXX_STANDARD}
+ENV CMAKE_CXX_STANDARD_REQUIRED=ON
+ENV CMAKE_CXX_EXTENSIONS=OFF
+ENV DEBIAN_FRONTEND=noninteractive
+
+# -----------------------------------------------------------------------------
+# STEP 0: INSTALL NATIVE AND CROSS-COMPILATION TOOLCHAINS
+# -----------------------------------------------------------------------------
+
 RUN dpkg --add-architecture i386 && \
-    apt-get update && apt-get install -y \
-    build-essential \
-    cmake \
-    mingw-w64 \
-    wine \
-    wine32 \
-    wine64 \
-    xvfb \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        ninja-build \
+        mingw-w64 \
+        wine \
+        wine64 \
+        wine32 \
+        xvfb \
+        xauth \
+        ca-certificates \
+        file \
     && rm -rf /var/lib/apt/lists/*
+
+# -----------------------------------------------------------------------------
+# STEP 1: COPY SOURCE REPOSITORY
+# -----------------------------------------------------------------------------
 
 WORKDIR /src
 
-# Copy the entire repo context
 COPY . .
 
-# Ensure orchestrator script is executable
-RUN chmod +x Backend/CaseConversionAPI/CppLib/Scripts/orchestrate-native.sh
+RUN chmod +x \
+    Backend/CaseConversionAPI/CppLib/Scripts/orchestrate-native.sh
 
-# --- STEP 1: Build Linux Artifacts (.so) ---
-RUN ./Backend/CaseConversionAPI/CppLib/Scripts/orchestrate-native.sh ubuntu-latest
+# -----------------------------------------------------------------------------
+# STEP 2: BUILD LINUX ARTIFACTS (.SO)
+# -----------------------------------------------------------------------------
 
-# --- STEP 2: Build Windows Artifacts (.dll via MinGW) ---
-RUN ./Backend/CaseConversionAPI/CppLib/Scripts/orchestrate-native.sh windows-latest
+RUN echo "===== Building Linux native artifacts with C++${CXX_STANDARD} =====" && \
+    ./Backend/CaseConversionAPI/CppLib/Scripts/orchestrate-native.sh ubuntu-latest
 
-# --- STEP 3: Verification Layer (Internal Tests) ---
+# -----------------------------------------------------------------------------
+# STEP 3: BUILD WINDOWS ARTIFACTS (.DLL) USING MINGW-W64
+# -----------------------------------------------------------------------------
+
+RUN echo "===== Building Windows native artifacts with C++${CXX_STANDARD} =====" && \
+    ./Backend/CaseConversionAPI/CppLib/Scripts/orchestrate-native.sh windows-latest
+
+# -----------------------------------------------------------------------------
+# STEP 4: VALIDATE WINDOWS GOOGLETEST USING WINE + XVFB
+# -----------------------------------------------------------------------------
+
 WORKDIR /src/Backend/CaseConversionAPI/CppLib/build/windows-latest
 
 ENV WINEPREFIX=/root/.wine
@@ -56,30 +102,38 @@ ENV WINEARCH=win64
 ENV WINEDEBUG=-all
 ENV WINEDLLOVERRIDES="mscoree,mshtml="
 
-# Run Windows test suite via Wine
-# Using absolute path to /usr/bin/xvfb-run ensures command execution
-RUN echo "===== Running Windows GoogleTests via Wine =====" && \
-    /usr/bin/xvfb-run --server-args="-screen 0 1024x768x24" \
-    /usr/lib/wine/wine64 ./runTests.exe --gtest_color=yes 2>&1 | tee gtest_internal.log && \
-    echo "===== Windows GoogleTests Passed =====" \
-    || { \
-        echo "=== WINDOWS GOOGLETEST CRASH LOG ==="; \
+RUN set -euo pipefail && \
+    echo "===== Checking Windows test executable =====" && \
+    test -f ./runTests.exe && \
+    echo "===== Initializing Wine environment =====" && \
+    xvfb-run -a wineboot --init && \
+    echo "===== Running Windows GoogleTests via Wine =====" && \
+    if ! xvfb-run -a wine ./runTests.exe --gtest_color=yes 2>&1 | tee gtest_internal.log; then \
+        echo "===== WINDOWS GOOGLETEST FAILED ====="; \
         cat gtest_internal.log; \
         exit 1; \
-    }
-    
-# Reset context for artifact extraction
+    fi && \
+    echo "===== Windows GoogleTests Passed ====="
+
+# -----------------------------------------------------------------------------
+# STEP 5: RESET WORKING DIRECTORY
+# -----------------------------------------------------------------------------
+
 WORKDIR /src
 
 # -----------------------------------------------------------------------------
-# STAGE 2: Export Layer (Minimal Delivery Vessel)
+# STAGE 2: ARTIFACT EXPORT
 # -----------------------------------------------------------------------------
-# Re-import target architecture variable for the final runtime stage context
-ARG TARGET_PLATFORM=linux/amd64
+
 FROM --platform=${TARGET_PLATFORM} mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+
 WORKDIR /app
 
-# Export the raw C++ build artifacts for the host to extract via 'docker cp'
-COPY --from=build-env /src/Backend/CaseConversionAPI/CppLib/build /src/Backend/CaseConversionAPI/CppLib/build
+# Export all generated platform build artifacts.
+COPY --from=build-env \
+    /src/Backend/CaseConversionAPI/CppLib/build \
+    /src/Backend/CaseConversionAPI/CppLib/build
 
-# Note: No ENTRYPOINT defined as this container is utilized as an artifact source.
+# No ENTRYPOINT:
+# This image is used as an artifact source for docker cp.
+# It is not intended to run as an application service.
