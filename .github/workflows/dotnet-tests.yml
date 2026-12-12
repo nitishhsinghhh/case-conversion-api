@@ -202,6 +202,7 @@ jobs:
       # Locate native library
       #----------------------------------------------------------------
 
+      
       - name: Locate Native Library
         id: native
         shell: bash
@@ -211,20 +212,39 @@ jobs:
           SEARCH_DIR="${CPP_LIB_DIR}/build"
           LIBRARY_NAME="${{ matrix.native_library }}"
 
-          LIB_FILE="$(find "$SEARCH_DIR" \
-            -type f \
-            -name "$LIBRARY_NAME" \
-            -print -quit)"
+          if [[ ! -d "$SEARCH_DIR" ]]; then
+            echo "::error::Native build directory not found: $SEARCH_DIR"
+            exit 1
+          fi
 
-          if [ -z "$LIB_FILE" ]; then
+          LIB_FILE="$(
+            find "$SEARCH_DIR" \
+              \( -type f -o -type l \) \
+              -name "$LIBRARY_NAME" \
+              -print -quit
+          )"
+
+          # macOS fallback for versioned dylibs.
+          if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "macOS" ]]; then
+            LIB_FILE="$(
+              find "$SEARCH_DIR" \
+                \( -type f -o -type l \) \
+                -name 'libProcessStringDLL*.dylib' \
+                -print -quit
+            )"
+          fi
+
+          if [[ -z "$LIB_FILE" ]]; then
             echo "::error::Native library not found: $LIBRARY_NAME"
-            find "$SEARCH_DIR" -maxdepth 5 -type f || true
+            find "$SEARCH_DIR" -maxdepth 5 -print
             exit 1
           fi
 
           echo "library_path=$LIB_FILE" >> "$GITHUB_OUTPUT"
 
-          ls -lh "$LIB_FILE"
+          echo "Native library found:"
+          ls -lah "$LIB_FILE"
+
 
       #----------------------------------------------------------------
       # Managed build
@@ -250,23 +270,36 @@ jobs:
       #----------------------------------------------------------------
       # Inject native library
       #----------------------------------------------------------------
-
+ 
       - name: Inject Native Library
         shell: bash
         run: |
           set -euo pipefail
 
           DEST="${DOTNET_TEST_DIR}/bin/${DOTNET_CONFIGURATION}/${DOTNET_FRAMEWORK}"
+          EXPECTED_NAME="${{ matrix.native_library }}"
+          SOURCE="${{ steps.native.outputs.library_path }}"
 
-          if [ ! -d "$DEST" ]; then
-            echo "::error::Test output directory missing: $DEST"
+          if [[ ! -d "$DEST" ]]; then
+            echo "::error::Test output directory not found: $DEST"
             exit 1
           fi
 
-          cp "${{ steps.native.outputs.library_path }}" "$DEST/"
+          if [[ ! -f "$SOURCE" ]]; then
+            echo "::error::Native library source not found: $SOURCE"
+            exit 1
+          fi
 
-          echo "Native bridge injected:"
-          ls -lh "$DEST/${{ matrix.native_library }}"
+          cp "$SOURCE" "$DEST/$EXPECTED_NAME"
+
+          if [[ ! -f "$DEST/$EXPECTED_NAME" ]]; then
+            echo "::error::Native library injection failed."
+            exit 1
+          fi
+
+          echo "Injected native library:"
+          ls -lah "$DEST/$EXPECTED_NAME"
+
 
       #----------------------------------------------------------------
       # Execute tests
@@ -278,11 +311,8 @@ jobs:
         env:
           OTEL_SERVICE_NAME: CaseConversion-Test-Runner
 
-          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
-          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
-
-          PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0:${{ env.PATH }}
-
+          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net11.0
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net11.0
         run: |
           set -euo pipefail
 

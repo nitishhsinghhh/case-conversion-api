@@ -48,7 +48,7 @@ env:
   CPP_LIB_DIR: Backend/CaseConversionAPI/CppLib
   DOTNET_API_DIR: Backend/CaseConversionAPI/DotNetAPI
   DOTNET_CONFIGURATION: Release
-  DOTNET_FRAMEWORK: net8.0
+  DOTNET_FRAMEWORK: net11.0
   NATIVE_TARGET: ProcessStringDLL
   FRONTEND_DIR: Frontend
 
@@ -133,7 +133,7 @@ jobs:
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '11.0.x'
 
       #----------------------------------------------------------------
       # Cache NuGet packages

@@ -193,8 +193,9 @@ jobs:
             throw "Native C++ build failed."
           }
 
+
       # ---------------------------------------------------------------
-      # Verify native artifact
+      # Verify native artifact - macOS / Ubuntu / Windows
       # ---------------------------------------------------------------
 
       - name: Locate Native Library
@@ -206,27 +207,58 @@ jobs:
           SEARCH_DIR="${CPP_LIB_DIR}/build"
           LIBRARY_NAME="${{ matrix.native_library }}"
 
-          if [ ! -d "$SEARCH_DIR" ]; then
-            echo "::error::Native build directory does not exist."
+          if [[ ! -d "$SEARCH_DIR" ]]; then
+            echo "::error::Native build directory does not exist: $SEARCH_DIR"
             exit 1
           fi
 
-          LIB_FILE="$(find "$SEARCH_DIR" \
-            -type f \
-            -name "$LIBRARY_NAME" \
-            -print -quit)"
+          echo "Searching for: $LIBRARY_NAME"
+          echo "Build directory: $SEARCH_DIR"
 
-          if [ -z "$LIB_FILE" ]; then
+          # First, search for the exact expected filename.
+          # Include symbolic links because macOS versioned dylibs
+          # commonly expose an unversioned symlink.
+          LIB_FILE="$(
+            find "$SEARCH_DIR" \
+              \( -type f -o -type l \) \
+              -name "$LIBRARY_NAME" \
+              -print -quit
+          )"
+
+          # macOS fallback: locate a versioned dylib if the
+          # unversioned symlink is unavailable.
+          if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "macOS" ]]; then
+            LIB_FILE="$(
+              find "$SEARCH_DIR" \
+                \( -type f -o -type l \) \
+                -name 'libProcessStringDLL*.dylib' \
+                -print -quit
+            )"
+          fi
+
+          if [[ -z "$LIB_FILE" ]]; then
             echo "::error::Native library not found: $LIBRARY_NAME"
+
+            echo "Available native libraries:"
+            find "$SEARCH_DIR" \
+              \( -type f -o -type l \) \
+              \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \) \
+              -print
+
             echo "Build directory contents:"
-            find "$SEARCH_DIR" -maxdepth 5 -type f
+            find "$SEARCH_DIR" -maxdepth 5 -print
+
             exit 1
           fi
+
+          # Resolve the selected library to an absolute path.
+          LIB_FILE="$(cd "$(dirname "$LIB_FILE")" && pwd)/$(basename "$LIB_FILE")"
 
           echo "library_path=$LIB_FILE" >> "$GITHUB_OUTPUT"
 
-          echo "Native library located:"
-          ls -lh "$LIB_FILE"
+          echo "Native library located successfully:"
+          ls -lah "$LIB_FILE"
+
 
       # ---------------------------------------------------------------
       # Build managed integration tests
@@ -303,8 +335,8 @@ jobs:
         shell: bash
         env:
           OTEL_SERVICE_NAME: CaseConversion-Test-Runner
-          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
-          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
+          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net11.0
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net11.0
         run: |
           set -euo pipefail
 
