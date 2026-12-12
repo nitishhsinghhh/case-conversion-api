@@ -1,43 +1,99 @@
+
 # -----------------------------------------------------------------------------
 # CMake Configuration - StringConversion Native Engine
 # Project      : StringConversion
-# Component    : Core Library + CLI + GoogleTest Validation
+# Component    : Core Library + DLL + CLI + GoogleTest Validation
+# Architecture : C++23 Cross-Platform Native Engine
 # -----------------------------------------------------------------------------
 # VERSION HISTORY
 # Version | Date       | Author        | Description
 # --------|------------|---------------|----------------------------------------
 # 1.0.0   | 2026-04-14 | Nitish Singh  | Initial native CMake orchestration
-#                                      | with GoogleTest integration.
-# 1.1.0   | 2026-05-28 | Nitish Singh  | Added automated clang-format target
-#                                      | for recursive source/test formatting.
-# -----------------------------------------------------------------------------
-# BUILD ARCHITECTURE
-# * Static Core Library        : Shared string conversion engine
-# * CLI Runtime                : Native executable entry point
-# * GoogleTest Integration     : Unit + advanced validation suite
-# * Clang-Format Automation    : Consistent code-style enforcement
-# * Recursive Source Discovery : Automated formatting coverage
+# 1.1.0   | 2026-05-28 | Nitish Singh  | Added clang-format automation
+# 1.2.0   | 2026-12-12 | Nitish Singh  | Migrated native engine to C++23
+#                                      | Added shared DLL interop target
+#                                      | Added Windows DLL export definition
+#                                      | Pinned GoogleTest dependency
 # -----------------------------------------------------------------------------
 
-cmake_minimum_required(VERSION 3.14)
+cmake_minimum_required(VERSION 3.25)
 
 cmake_policy(SET CMP0135 NEW)
 
-project(StringConversion)
+project(StringConversion
+    VERSION 1.3.0
+    DESCRIPTION "Cross-platform C++23 String Conversion Engine"
+    LANGUAGES CXX
+)
 
-set(CMAKE_CXX_STANDARD 17)
+# -----------------------------------------------------------------------------
+# C++ Standard Configuration
+# -----------------------------------------------------------------------------
+
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Use the dynamic MSVC runtime consistently across targets.
+if(MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY
+        "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+    )
+endif()
+
 enable_testing()
 
-# ---------------------------
-# Include directories
-# ---------------------------
-include_directories(include)
+message(STATUS "==============================================")
+message(STATUS " StringConversion Native Engine")
+message(STATUS " C++ Standard : C++${CMAKE_CXX_STANDARD}")
+message(STATUS " Compiler     : ${CMAKE_CXX_COMPILER_ID}")
+message(STATUS " Version      : ${CMAKE_CXX_COMPILER_VERSION}")
+message(STATUS "==============================================")
 
-# ---------------------------
-# Library: StringConversionLib
-# ---------------------------
-add_library(StringConversionLib
+# -----------------------------------------------------------------------------
+# Compiler Configuration
+# -----------------------------------------------------------------------------
+
+add_library(project_options INTERFACE)
+
+target_compile_features(project_options
+    INTERFACE
+        cxx_std_23
+)
+
+if(MSVC)
+    target_compile_options(project_options
+        INTERFACE
+            /W4
+            /permissive-
+            /Zc:__cplusplus
+    )
+else()
+    target_compile_options(project_options
+        INTERFACE
+            -Wall
+            -Wextra
+            -Wpedantic
+            -Wconversion
+            -Wsign-conversion
+    )
+endif()
+
+# -----------------------------------------------------------------------------
+# Include Directories
+# -----------------------------------------------------------------------------
+
+set(STRINGCONVERSION_INCLUDE_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+# -----------------------------------------------------------------------------
+# Static Core Library
+# -----------------------------------------------------------------------------
+
+set(STRINGCONVERSION_CORE_SOURCES
     src/AlternatingCaseConversion.cpp
     src/CapitalizeWordsConversion.cpp
     src/Client.cpp
@@ -54,71 +110,218 @@ add_library(StringConversionLib
     src/SnakeCaseConversion.cpp
     src/StringConversionFactory.cpp
     src/ToggleCaseConversion.cpp
-    src/UpperCaseConversion.cpp    
+    src/UpperCaseConversion.cpp
 )
 
-target_include_directories(StringConversionLib PUBLIC include)
+# Validate native source files before configuring targets.
+foreach(source_file IN LISTS STRINGCONVERSION_CORE_SOURCES)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${source_file}")
+        message(FATAL_ERROR
+            "Required native source file not found: ${source_file}"
+        )
+    endif()
+endforeach()
 
-# ---------------------------
-# Main Application
-# ---------------------------
-add_executable(app src/sourcecode.cpp)
-target_link_libraries(app StringConversionLib)
+add_library(StringConversionLib STATIC
+    ${STRINGCONVERSION_CORE_SOURCES}
+)
 
-# ---------------------------
-# GoogleTest Setup
-# ---------------------------
+target_include_directories(StringConversionLib
+    PUBLIC
+        "${STRINGCONVERSION_INCLUDE_DIR}"
+)
+
+target_link_libraries(StringConversionLib
+    PRIVATE
+        project_options
+)
+
+set_target_properties(StringConversionLib PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+)
+
+# -----------------------------------------------------------------------------
+# Shared DLL - C ABI / C# P/Invoke Interoperability
+# -----------------------------------------------------------------------------
+
+set(STRINGCONVERSION_DLL_SOURCE
+    src/ProcessStringDLL.cpp
+)
+
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${STRINGCONVERSION_DLL_SOURCE}")
+    message(FATAL_ERROR
+        "DLL source file not found: ${STRINGCONVERSION_DLL_SOURCE}"
+    )
+endif()
+
+add_library(ProcessStringDLL SHARED
+    ${STRINGCONVERSION_DLL_SOURCE}
+)
+
+target_include_directories(ProcessStringDLL
+    PUBLIC
+        "${STRINGCONVERSION_INCLUDE_DIR}"
+)
+
+# Critical: export symbols while compiling the DLL itself.
+# Consumers must not inherit this definition.
+target_compile_definitions(ProcessStringDLL
+    PRIVATE
+        PROCESSSTRINGDLL_EXPORTS
+)
+
+target_link_libraries(ProcessStringDLL
+    PRIVATE
+        StringConversionLib
+        project_options
+)
+
+# Preserve the native library name expected by P/Invoke.
+set_target_properties(ProcessStringDLL PROPERTIES
+    OUTPUT_NAME "ProcessStringDLL"
+    VERSION "${PROJECT_VERSION}"
+    SOVERSION "${PROJECT_VERSION_MAJOR}"
+)
+
+# -----------------------------------------------------------------------------
+# Main CLI Application
+# -----------------------------------------------------------------------------
+
+add_executable(app
+    src/sourcecode.cpp
+)
+
+target_include_directories(app
+    PRIVATE
+        "${STRINGCONVERSION_INCLUDE_DIR}"
+)
+
+target_link_libraries(app
+    PRIVATE
+        StringConversionLib
+        project_options
+)
+
+# -----------------------------------------------------------------------------
+# GoogleTest Configuration
+# -----------------------------------------------------------------------------
+
 include(FetchContent)
 
-# Force GoogleTest to use the same runtime on Windows
+# Ensure GoogleTest uses the same dynamic runtime as the application on Windows.
 set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 
-
 FetchContent_Declare(
-  googletest
-  URL https://github.com/google/googletest/archive/main.zip
+    googletest
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG v1.15.2
+    GIT_SHALLOW TRUE
 )
 
-# Make GoogleTest available
 FetchContent_MakeAvailable(googletest)
 
-# ---------------------------
-# Test Executable
-# ---------------------------
-add_executable(runTests
-    ${PROJECT_SOURCE_DIR}/../Tests/CppTests/StringConversionTests.cpp
-    ${PROJECT_SOURCE_DIR}/../Tests/CppTests/AdvancedStringConversionTests.cpp
+# -----------------------------------------------------------------------------
+# Test Sources
+# -----------------------------------------------------------------------------
+
+set(STRINGCONVERSION_TEST_SOURCES
+    "${PROJECT_SOURCE_DIR}/../Tests/CppTests/StringConversionTests.cpp"
+    "${PROJECT_SOURCE_DIR}/../Tests/CppTests/AdvancedStringConversionTests.cpp"
 )
 
-# Link the library and GoogleTest
-target_link_libraries(runTests StringConversionLib gtest gtest_main)
+foreach(test_source IN LISTS STRINGCONVERSION_TEST_SOURCES)
+    if(NOT EXISTS "${test_source}")
+        message(FATAL_ERROR
+            "GoogleTest source file not found: ${test_source}"
+        )
+    endif()
+endforeach()
 
-# ---------------------------
-# Register Tests with CTest
-# ---------------------------
-add_test(NAME AllTests COMMAND runTests)
+add_executable(runTests
+    ${STRINGCONVERSION_TEST_SOURCES}
+)
 
-# ===================================================================
-# 6. Code Formatting (Clang-Format Automation)
-# ===================================================================
-find_program(CLANG_FORMAT_EXE 
-    NAMES clang-format
-    HINTS /opt/homebrew/bin /usr/local/bin
+target_include_directories(runTests
+    PRIVATE
+        "${STRINGCONVERSION_INCLUDE_DIR}"
+)
+
+target_link_libraries(runTests
+    PRIVATE
+        StringConversionLib
+        GTest::gtest_main
+        project_options
+)
+
+include(GoogleTest)
+
+gtest_discover_tests(runTests
+    DISCOVERY_MODE PRE_TEST
+)
+
+# -----------------------------------------------------------------------------
+# CTest Integration
+# -----------------------------------------------------------------------------
+
+add_test(
+    NAME AllTests
+    COMMAND runTests
+)
+
+# -----------------------------------------------------------------------------
+# Clang-Format Automation
+# -----------------------------------------------------------------------------
+
+find_program(CLANG_FORMAT_EXE
+    NAMES clang-format clang-format-19 clang-format-18
+    HINTS
+        /opt/homebrew/bin
+        /usr/local/bin
 )
 
 if(CLANG_FORMAT_EXE)
+
     message(STATUS "Found clang-format: ${CLANG_FORMAT_EXE}")
-    
-    file(GLOB_RECURSE ALL_FORMAT_FILES 
+
+    file(GLOB_RECURSE ALL_FORMAT_FILES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
         "${PROJECT_SOURCE_DIR}/../Tests/CppTests/*.cpp"
     )
 
-    add_custom_target(format
-        COMMAND ${CLANG_FORMAT_EXE} -i -style=LLVM ${ALL_FORMAT_FILES}
-        COMMENT "Auto-formatting C++ engine, application, and test suites..."
-    )
+    if(ALL_FORMAT_FILES)
+        add_custom_target(format
+            COMMAND
+                "${CLANG_FORMAT_EXE}"
+                -i
+                -style=LLVM
+                ${ALL_FORMAT_FILES}
+            COMMENT
+                "Formatting native engine, headers and test sources..."
+            VERBATIM
+        )
+    endif()
+
 else()
-    message(WARNING "clang-format executable not found. 'format' target will not be available.")
+
+    message(WARNING
+        "clang-format not found. Formatting target will not be available."
+    )
+
 endif()
+
+# -----------------------------------------------------------------------------
+# Build Summary
+# -----------------------------------------------------------------------------
+
+message(STATUS "")
+message(STATUS "========== Build Configuration ==========")
+message(STATUS "Project              : ${PROJECT_NAME}")
+message(STATUS "Version              : ${PROJECT_VERSION}")
+message(STATUS "C++ Standard         : C++${CMAKE_CXX_STANDARD}")
+message(STATUS "Static Library       : StringConversionLib")
+message(STATUS "Shared Library       : ProcessStringDLL")
+message(STATUS "CLI Executable       : app")
+message(STATUS "GoogleTest           : Enabled")
+message(STATUS "Clang Format         : ${CLANG_FORMAT_EXE}")
+message(STATUS "==========================================")
