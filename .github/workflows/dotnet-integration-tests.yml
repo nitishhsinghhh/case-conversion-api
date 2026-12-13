@@ -393,8 +393,9 @@ jobs:
             --no-build \
             --no-restore \
             --configuration "$DOTNET_CONFIGURATION" \
-            --logger "console;verbosity=normal"
-
+            --framework "$DOTNET_FRAMEWORK" \
+            --logger "console;verbosity=normal" \
+            --logger "trx;LogFileName=integration-tests.trx"
       
       - name: Run Integration Tests (Windows)
         if: runner.os == 'Windows'
