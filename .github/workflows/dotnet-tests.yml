@@ -3,7 +3,7 @@
 # SYSTEM      : CaseConversionAPI Infrastructure
 # SUBSYSTEM    : .NET + API Integration + OpenTelemetry
 # COMPONENT   : dotnet-integration-telemetry-tests
-# VERSION     : 2.1
+# VERSION     : 2.0
 #
 # DESCRIPTION : Validates the C++23 P/Invoke bridge and .NET API
 #               integration across Ubuntu, macOS, and Windows.
@@ -139,7 +139,7 @@ jobs:
       #---------------------------------------------------------------
       # 5. Configure native C++23 build - Unix
       #---------------------------------------------------------------
- 
+
       - name: Configure Native Build (Unix)
         if: runner.os != 'Windows'
         working-directory: ${{ env.CPP_LIB_DIR }}
@@ -160,7 +160,6 @@ jobs:
             -DCMAKE_CXX_EXTENSIONS=OFF \
             -DBUILD_TESTING=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-
 
       #---------------------------------------------------------------
       # 6. Build native library - Unix
@@ -258,6 +257,18 @@ jobs:
               -print -quit
           )"
 
+          # Windows: support both common CMake output names.
+          if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "Windows" ]]; then
+            LIB_FILE="$(
+              find "$SEARCH_DIR" \
+                -type f \
+                \( -name 'libProcessStringDLL.dll' \
+                   -o -name 'ProcessStringDLL.dll' \) \
+                -print -quit
+            )"
+          fi
+
+          # macOS: support versioned shared-library names.
           if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "macOS" ]]; then
             LIB_FILE="$(
               find "$SEARCH_DIR" \
@@ -269,7 +280,7 @@ jobs:
 
           if [[ -z "$LIB_FILE" ]]; then
             echo "::error::Native library not found: $LIBRARY_NAME"
-            find "$SEARCH_DIR" -maxdepth 6 -print
+            find "$SEARCH_DIR" -maxdepth 7 -print
             exit 1
           fi
 
@@ -330,18 +341,85 @@ jobs:
             exit 1
           fi
 
-          cp "$SOURCE" "$DEST/$EXPECTED_NAME"
+          # Preserve original native filename.
+          ORIGINAL_NAME="$(basename "$SOURCE")"
 
-          if [[ ! -f "$DEST/$EXPECTED_NAME" ]]; then
-            echo "::error::Native library injection failed."
-            exit 1
+          cp -f "$SOURCE" "$DEST/$ORIGINAL_NAME"
+
+          # Provide expected platform filename as well.
+          if [[ "$ORIGINAL_NAME" != "$EXPECTED_NAME" ]]; then
+            cp -f "$SOURCE" "$DEST/$EXPECTED_NAME"
           fi
 
-          echo "Native library injected:"
-          ls -lah "$DEST/$EXPECTED_NAME"
+          echo "Native libraries available:"
+          find "$DEST" -maxdepth 1 \
+            \( -name '*ProcessStringDLL*' \) \
+            -type f \
+            -exec ls -lah {} \;
 
       #---------------------------------------------------------------
-      # 13. Execute integration tests
+      # 13. Inspect Windows native DLL
+      #---------------------------------------------------------------
+
+      - name: Inspect Windows Native DLL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $nativeDir = Join-Path `
+            $env:DOTNET_TEST_DIR `
+            "bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
+
+          $dll = Join-Path $nativeDir "ProcessStringDLL.dll"
+
+          if (-not (Test-Path $dll)) {
+            throw "Native DLL not found: $dll"
+          }
+
+          Write-Host "=== Native DLL ==="
+
+          Get-Item $dll |
+            Format-List FullName, Length, LastWriteTime
+
+          $vswhere = Join-Path `
+            ${env:ProgramFiles(x86)} `
+            "Microsoft Visual Studio/Installer/vswhere.exe"
+
+          if (Test-Path $vswhere) {
+            $vsPath = & $vswhere -latest -property installationPath
+
+            $dumpbinRoot = Join-Path $vsPath "VC/Tools/MSVC"
+
+            $dumpbin = Get-ChildItem `
+              $dumpbinRoot `
+              -Filter dumpbin.exe `
+              -Recurse |
+              Where-Object {
+                $_.FullName -match 'Hostx64[\\/]x64'
+              } |
+              Select-Object -First 1
+
+            if ($dumpbin) {
+              Write-Host "=== DLL Headers ==="
+              & $dumpbin.FullName /HEADERS $dll
+
+              Write-Host "=== DLL Dependencies ==="
+              & $dumpbin.FullName /DEPENDENTS $dll
+
+              Write-Host "=== DLL Exports ==="
+              & $dumpbin.FullName /EXPORTS $dll
+            }
+            else {
+              Write-Warning "dumpbin.exe was not found."
+            }
+          }
+          else {
+            Write-Warning "Visual Studio vswhere.exe was not found."
+          }
+
+      #---------------------------------------------------------------
+      # 14. Execute integration tests
       #---------------------------------------------------------------
 
       - name: Run Integration Tests
@@ -356,16 +434,21 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "Running integration tests"
+          echo "Framework: $DOTNET_FRAMEWORK"
+          echo "Configuration: $DOTNET_CONFIGURATION"
+
           dotnet test \
             --no-build \
             --no-restore \
             --configuration "$DOTNET_CONFIGURATION" \
             --framework "$DOTNET_FRAMEWORK" \
+            --results-directory TestResults \
             --logger "console;verbosity=normal" \
             --logger "trx;LogFileName=integration-tests.trx"
 
       #---------------------------------------------------------------
-      # 14. Upload test results
+      # 15. Upload test results
       #---------------------------------------------------------------
 
       - name: Upload Integration Test Results
@@ -379,7 +462,7 @@ jobs:
           retention-days: 14
 
       #---------------------------------------------------------------
-      # 15. Final status
+      # 16. Final status
       #---------------------------------------------------------------
 
       - name: Finalize Integration Status
@@ -582,8 +665,7 @@ jobs:
 
           if [[ -z "$LIB_FILE" ]]; then
             echo "::error::Native shared library not found."
-
-            find "$SEARCH_DIR" -maxdepth 6 -print
+            find "$SEARCH_DIR" -maxdepth 7 -print
             exit 1
           fi
 
@@ -594,13 +676,42 @@ jobs:
             exit 1
           fi
 
-          cp "$LIB_FILE" "$DEST/libProcessStringDLL.so"
+          cp -f "$LIB_FILE" "$DEST/libProcessStringDLL.so"
 
           echo "Native library injected:"
           ls -lah "$DEST/libProcessStringDLL.so"
 
       #---------------------------------------------------------------
-      # 10. Execute instrumented tests
+      # 10. Verify native library architecture and dependencies
+      #---------------------------------------------------------------
+
+      - name: Inspect Native Linux Library
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEST="${DOTNET_TEST_DIR}/bin/${DOTNET_CONFIGURATION}/${DOTNET_FRAMEWORK}"
+          LIBRARY="$DEST/libProcessStringDLL.so"
+
+          if [[ ! -f "$LIBRARY" ]]; then
+            echo "::error::Native library not found."
+            exit 1
+          fi
+
+          file "$LIBRARY"
+
+          if command -v ldd >/dev/null 2>&1; then
+            echo "=== Native dependencies ==="
+            ldd "$LIBRARY"
+
+            if ldd "$LIBRARY" | grep -q "not found"; then
+              echo "::error::One or more native dependencies are missing."
+              exit 1
+            fi
+          fi
+
+      #---------------------------------------------------------------
+      # 11. Execute instrumented tests
       #---------------------------------------------------------------
 
       - name: Run Tests with OpenTelemetry
@@ -621,11 +732,12 @@ jobs:
             --no-restore \
             --configuration "$DOTNET_CONFIGURATION" \
             --framework "$DOTNET_FRAMEWORK" \
+            --results-directory TestResults \
             --logger "console;verbosity=normal" \
             --logger "trx;LogFileName=telemetry-tests.trx"
 
       #---------------------------------------------------------------
-      # 11. Verify actual traces in Jaeger
+      # 12. Verify actual traces in Jaeger
       #---------------------------------------------------------------
 
       - name: Verify Trace Ingestion
@@ -677,7 +789,7 @@ jobs:
           echo "OpenTelemetry traces successfully received."
 
       #---------------------------------------------------------------
-      # 12. Upload telemetry results
+      # 13. Upload telemetry results
       #---------------------------------------------------------------
 
       - name: Upload Telemetry Test Results
@@ -691,7 +803,7 @@ jobs:
           retention-days: 14
 
       #---------------------------------------------------------------
-      # 13. Final telemetry status
+      # 14. Final telemetry status
       #---------------------------------------------------------------
 
       - name: Finalize Telemetry Status
