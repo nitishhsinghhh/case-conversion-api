@@ -1,9 +1,8 @@
-
 #*********************************************************************/
 # SYSTEM      : CaseConversionAPI Infrastructure
-# SUBSYSTEM   : Docker Orchestration & Image Distribution
+# SUBSYSTEM    : Docker Orchestration & Image Distribution
 # COMPONENT   : docker-hub-distribution
-# VERSION     : 2.1
+# VERSION     : 2.0
 #
 # DESCRIPTION : Builds and distributes Backend and Frontend images
 #               to Docker Hub using Docker Buildx, GHA caching,
@@ -45,8 +44,10 @@ concurrency:
 env:
   BACKEND_IMAGE: nitishhsinghhh/word-case-api
   FRONTEND_IMAGE: nitishhsinghhh/word-case-ui
+
   DOTNET_VERSION: "11.0"
   DOTNET_TFM: "net11.0"
+
   CXX_STANDARD: "23"
 
 jobs:
@@ -96,14 +97,19 @@ jobs:
               stage: "DOCKER_DISTRIBUTION_START"
             }'
 
+          echo "========================================"
+          echo "Docker Hub Distribution"
+          echo "========================================"
+
           echo "Backend image: ${BACKEND_IMAGE}"
           echo "Frontend image: ${FRONTEND_IMAGE}"
           echo ".NET SDK: ${DOTNET_VERSION}"
-          echo ".NET Framework: ${DOTNET_TFM}"
-          echo "C++ Standard: ${CXX_STANDARD}"
+          echo ".NET TFM: ${DOTNET_TFM}"
+          echo "C++ Standard: C++${CXX_STANDARD}"
+          echo "Event: ${GITHUB_EVENT_NAME}"
 
       #---------------------------------------------------------------
-      # 3. Verify Dockerfile Configuration
+      # 3. Validate Docker Build Configuration
       #---------------------------------------------------------------
 
       - name: Validate Docker Build Configuration
@@ -114,26 +120,54 @@ jobs:
           REQUIRED_FILES=(
             "Backend/Dockerfile"
             "Frontend/Dockerfile"
+            "Backend/CaseConversionAPI/DotNetAPI/DotNetAPI.csproj"
           )
 
           for FILE in "${REQUIRED_FILES[@]}"; do
+
             if [[ ! -f "$FILE" ]]; then
-              echo "::error::Required Dockerfile missing: $FILE"
+              echo "::error::Required file missing: $FILE"
               exit 1
             fi
+
+            echo "Validated: $FILE"
+
           done
 
           echo "Docker build configuration validated."
 
       #---------------------------------------------------------------
-      # 4. Configure Docker Buildx
+      # 4. Validate .NET Project Configuration
+      #---------------------------------------------------------------
+
+      - name: Validate .NET Target Framework
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PROJECT="Backend/CaseConversionAPI/DotNetAPI/DotNetAPI.csproj"
+
+          echo "Inspecting project: ${PROJECT}"
+
+          grep -nE \
+            'TargetFramework|TargetFrameworks|RuntimeIdentifier|SelfContained' \
+            "$PROJECT" || true
+
+          echo "Expected SDK: ${DOTNET_VERSION}"
+          echo "Expected TFM: ${DOTNET_TFM}"
+
+      #---------------------------------------------------------------
+      # 5. Configure Docker Buildx
       #---------------------------------------------------------------
 
       - name: Set up Docker Buildx
+        id: buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          install: true
 
       #---------------------------------------------------------------
-      # 5. Extract Backend Metadata
+      # 6. Extract Backend Metadata
       #---------------------------------------------------------------
 
       - name: Extract Backend Docker Metadata
@@ -148,7 +182,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       #---------------------------------------------------------------
-      # 6. Extract Frontend Metadata
+      # 7. Extract Frontend Metadata
       #---------------------------------------------------------------
 
       - name: Extract Frontend Docker Metadata
@@ -163,7 +197,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       #---------------------------------------------------------------
-      # 7. Docker Hub Authentication
+      # 8. Docker Hub Authentication
       #---------------------------------------------------------------
 
       - name: Login to Docker Hub
@@ -174,7 +208,7 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
 
       #---------------------------------------------------------------
-      # 8. Build and Push Backend
+      # 9. Build and Push Backend Image
       #---------------------------------------------------------------
 
       - name: Build and Push Backend Image
@@ -201,7 +235,7 @@ jobs:
           sbom: true
 
       #---------------------------------------------------------------
-      # 9. Build and Push Frontend
+      # 10. Build and Push Frontend Image
       #---------------------------------------------------------------
 
       - name: Build and Push Frontend Image
@@ -223,7 +257,7 @@ jobs:
           sbom: true
 
       #---------------------------------------------------------------
-      # 10. Report Build Results
+      # 11. Report Image Build Results
       #---------------------------------------------------------------
 
       - name: Report Image Build Results
@@ -232,27 +266,38 @@ jobs:
         env:
           BACKEND_DIGEST: ${{ steps.backend-build.outputs.digest }}
           FRONTEND_DIGEST: ${{ steps.frontend-build.outputs.digest }}
+
           BACKEND_TAGS: ${{ steps.backend-meta.outputs.tags }}
           FRONTEND_TAGS: ${{ steps.frontend-meta.outputs.tags }}
+
+          BACKEND_BUILD_OUTCOME: ${{ steps.backend-build.outcome }}
+          FRONTEND_BUILD_OUTCOME: ${{ steps.frontend-build.outcome }}
+
         run: |
           set -euo pipefail
 
-          echo "========== Backend Image =========="
+          echo "========================================"
+          echo "BACKEND IMAGE"
+          echo "========================================"
 
           echo "Image: ${BACKEND_IMAGE}"
+          echo "Build: ${BACKEND_BUILD_OUTCOME:-not-executed}"
           echo "Digest: ${BACKEND_DIGEST:-not-generated}"
 
           printf '%s\n' "${BACKEND_TAGS:-none}"
 
-          echo "========== Frontend Image =========="
+          echo "========================================"
+          echo "FRONTEND IMAGE"
+          echo "========================================"
 
           echo "Image: ${FRONTEND_IMAGE}"
+          echo "Build: ${FRONTEND_BUILD_OUTCOME:-not-executed}"
           echo "Digest: ${FRONTEND_DIGEST:-not-generated}"
 
           printf '%s\n' "${FRONTEND_TAGS:-none}"
 
       #---------------------------------------------------------------
-      # 11. Finalize Workflow
+      # 12. Finalize Workflow
       #---------------------------------------------------------------
 
       - name: Finalize Workflow Logs
@@ -260,6 +305,7 @@ jobs:
         shell: bash
         env:
           JOB_STATUS: ${{ job.status }}
+
         run: |
           set -euo pipefail
 
@@ -270,11 +316,22 @@ jobs:
             --arg status "$JOB_STATUS" \
             --arg backend "$BACKEND_IMAGE" \
             --arg frontend "$FRONTEND_IMAGE" \
+            --arg dotnet "$DOTNET_VERSION" \
+            --arg tfm "$DOTNET_TFM" \
+            --arg cpp "$CXX_STANDARD" \
             '{
               timestamp: $timestamp,
               event: "DOCKER_DISTRIBUTION_COMPLETE",
               status: $status,
               backend_image: $backend,
               frontend_image: $frontend,
+              dotnet_sdk: $dotnet,
+              target_framework: $tfm,
+              cpp_standard: $cpp,
               build_engine: "docker-buildx"
             }'
+
+          echo "========================================"
+          echo "Docker distribution workflow completed."
+          echo "Status: ${JOB_STATUS}"
+          echo "========================================"
