@@ -3,19 +3,15 @@
 # SYSTEM      : CaseConversionAPI Infrastructure
 # SUBSYSTEM    : .NET + API Integration + OpenTelemetry
 # COMPONENT   : dotnet-integration-telemetry-tests
-# VERSION     : 2.0
+# VERSION     : 2.1
 #
 # DESCRIPTION : Validates the C++23 P/Invoke bridge and .NET API
 #               integration across Ubuntu, macOS, and Windows.
 #               Runs Jaeger-backed OpenTelemetry trace validation
 #               on Ubuntu.
 #
-# SIDE EFFECTS: Builds native libraries and managed test artifacts.
-#               Starts a Jaeger service container in telemetry job.
-#               Emits structured JSON workflow events.
-#
 # LICENSE     : Apache License, Version 2.0
-#*********************************************************************
+#*********************************************************************/
 
 name: ".NET Integration and Telemetry Tests"
 
@@ -49,6 +45,7 @@ env:
   DOTNET_TEST_DIR: Backend/CaseConversionAPI/Tests/DotNetTests
   DOTNET_CONFIGURATION: Release
   DOTNET_FRAMEWORK: net11.0
+  CXX_STANDARD: 23
   NATIVE_TARGET: ProcessStringDLL
 
 #======================================================================
@@ -63,14 +60,13 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     strategy:
       fail-fast: false
 
       matrix:
         include:
-
           - os: ubuntu-latest
             native_library: libProcessStringDLL.so
 
@@ -82,16 +78,16 @@ jobs:
 
     steps:
 
-      #----------------------------------------------------------------
-      # Checkout
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 1. Checkout
+      #---------------------------------------------------------------
 
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      #----------------------------------------------------------------
-      # Initialize structured logging
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 2. Initialize structured logging
+      #---------------------------------------------------------------
 
       - name: Initialize Workflow Logs
         shell: bash
@@ -101,26 +97,36 @@ jobs:
           jq -nc \
             --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
             --arg os "${{ matrix.os }}" \
+            --arg standard "$CXX_STANDARD" \
             '{
               timestamp: $timestamp,
               runner_os: $os,
+              cpp_standard: $standard,
               level: "INFO",
               component: "integration-tests",
               message: "Starting cross-platform integration tests"
             }'
 
-      #----------------------------------------------------------------
-      # .NET SDK
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 3. Setup .NET 11 SDK
+      #---------------------------------------------------------------
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '11.0.x'
 
-      #----------------------------------------------------------------
-      # NuGet cache
-      #----------------------------------------------------------------
+      - name: Verify .NET SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          dotnet --info
+          dotnet --list-sdks
+
+      #---------------------------------------------------------------
+      # 4. Cache NuGet packages
+      #---------------------------------------------------------------
 
       - name: Cache NuGet Packages
         uses: actions/cache@v4
@@ -130,9 +136,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
-      #----------------------------------------------------------------
-      # Native C++23 build - Unix
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 5. Configure native C++23 build - Unix
+      #---------------------------------------------------------------
 
       - name: Configure Native Build (Unix)
         if: runner.os != 'Windows'
@@ -141,28 +147,37 @@ jobs:
         run: |
           set -euo pipefail
 
-          cmake -S . -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_STANDARD=23 \
+          cmake \
+            -S . \
+            -B build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE="$BUILD_CONFIGURATION" \
+            -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
             -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DBUILD_TESTING=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
-      - name: Build Native DLL (Unix)
+      #---------------------------------------------------------------
+      # 6. Build native library - Unix
+      #---------------------------------------------------------------
+
+      - name: Build Native Library (Unix)
         if: runner.os != 'Windows'
         working-directory: ${{ env.CPP_LIB_DIR }}
         shell: bash
         run: |
           set -euo pipefail
 
-          cmake --build build \
-            --config Release \
-            --target ProcessStringDLL \
+          cmake \
+            --build build \
+            --config "$DOTNET_CONFIGURATION" \
+            --target "$NATIVE_TARGET" \
             --parallel 4
 
-      #----------------------------------------------------------------
-      # Native C++23 build - Windows
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 7. Configure native C++23 build - Windows
+      #---------------------------------------------------------------
 
       - name: Configure Native Build (Windows)
         if: runner.os == 'Windows'
@@ -171,38 +186,53 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
-          cmake -S . -B build `
+          $cppStandard = [int]$env:CXX_STANDARD
+
+          if ($cppStandard -ne 23) {
+            throw "Expected C++23, received $cppStandard."
+          }
+
+          Write-Host "C++ Standard: $cppStandard"
+
+          cmake `
+            -S . `
+            -B build `
             -A x64 `
-            -DCMAKE_CXX_STANDARD=23 `
-            -DCMAKE_CXX_STANDARD_REQUIRED=ON `
-            -DCMAKE_CXX_EXTENSIONS=OFF `
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            "-DCMAKE_CXX_STANDARD=$cppStandard" `
+            "-DCMAKE_CXX_STANDARD_REQUIRED=ON" `
+            "-DCMAKE_CXX_EXTENSIONS=OFF" `
+            "-DBUILD_TESTING=ON" `
+            "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
 
           if ($LASTEXITCODE -ne 0) {
             throw "Native CMake configuration failed."
           }
 
-      - name: Build Native DLL (Windows)
+      #---------------------------------------------------------------
+      # 8. Build native library - Windows
+      #---------------------------------------------------------------
+
+      - name: Build Native Library (Windows)
         if: runner.os == 'Windows'
         working-directory: ${{ env.CPP_LIB_DIR }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
 
-          cmake --build build `
-            --config Release `
-            --target ProcessStringDLL `
+          cmake `
+            --build build `
+            --config $env:DOTNET_CONFIGURATION `
+            --target $env:NATIVE_TARGET `
             --parallel 4
 
           if ($LASTEXITCODE -ne 0) {
             throw "Native C++ build failed."
           }
 
-      #----------------------------------------------------------------
-      # Locate native library
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 9. Locate native library
+      #---------------------------------------------------------------
 
-      
       - name: Locate Native Library
         id: native
         shell: bash
@@ -224,7 +254,6 @@ jobs:
               -print -quit
           )"
 
-          # macOS fallback for versioned dylibs.
           if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "macOS" ]]; then
             LIB_FILE="$(
               find "$SEARCH_DIR" \
@@ -236,26 +265,32 @@ jobs:
 
           if [[ -z "$LIB_FILE" ]]; then
             echo "::error::Native library not found: $LIBRARY_NAME"
-            find "$SEARCH_DIR" -maxdepth 5 -print
+            find "$SEARCH_DIR" -maxdepth 6 -print
             exit 1
           fi
+
+          LIB_FILE="$(cd "$(dirname "$LIB_FILE")" && pwd)/$(basename "$LIB_FILE")"
 
           echo "library_path=$LIB_FILE" >> "$GITHUB_OUTPUT"
 
           echo "Native library found:"
           ls -lah "$LIB_FILE"
 
-
-      #----------------------------------------------------------------
-      # Managed build
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 10. Restore managed dependencies
+      #---------------------------------------------------------------
 
       - name: Restore .NET Dependencies
         working-directory: ${{ env.DOTNET_TEST_DIR }}
         shell: bash
         run: |
           set -euo pipefail
+
           dotnet restore
+
+      #---------------------------------------------------------------
+      # 11. Build managed integration tests
+      #---------------------------------------------------------------
 
       - name: Build .NET Integration Tests
         working-directory: ${{ env.DOTNET_TEST_DIR }}
@@ -265,12 +300,13 @@ jobs:
 
           dotnet build \
             --configuration "$DOTNET_CONFIGURATION" \
+            --framework "$DOTNET_FRAMEWORK" \
             --no-restore
 
-      #----------------------------------------------------------------
-      # Inject native library
-      #----------------------------------------------------------------
- 
+      #---------------------------------------------------------------
+      # 12. Inject native library into managed output
+      #---------------------------------------------------------------
+
       - name: Inject Native Library
         shell: bash
         run: |
@@ -297,13 +333,12 @@ jobs:
             exit 1
           fi
 
-          echo "Injected native library:"
+          echo "Native library injected:"
           ls -lah "$DEST/$EXPECTED_NAME"
 
-
-      #----------------------------------------------------------------
-      # Execute tests
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 13. Execute integration tests
+      #---------------------------------------------------------------
 
       - name: Run Integration Tests
         working-directory: ${{ env.DOTNET_TEST_DIR }}
@@ -311,8 +346,9 @@ jobs:
         env:
           OTEL_SERVICE_NAME: CaseConversion-Test-Runner
 
-          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net11.0
-          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net11.0
+          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/${{ env.DOTNET_CONFIGURATION }}/${{ env.DOTNET_FRAMEWORK }}
+          DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/${{ env.DOTNET_CONFIGURATION }}/${{ env.DOTNET_FRAMEWORK }}
+
         run: |
           set -euo pipefail
 
@@ -320,11 +356,27 @@ jobs:
             --no-build \
             --no-restore \
             --configuration "$DOTNET_CONFIGURATION" \
-            --logger "console;verbosity=normal"
+            --framework "$DOTNET_FRAMEWORK" \
+            --logger "console;verbosity=normal" \
+            --logger "trx;LogFileName=integration-tests.trx"
 
-      #----------------------------------------------------------------
-      # Final status
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 14. Upload test results
+      #---------------------------------------------------------------
+
+      - name: Upload Integration Test Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-results-${{ matrix.os }}
+          path: |
+            ${{ env.DOTNET_TEST_DIR }}/TestResults/
+          if-no-files-found: warn
+          retention-days: 14
+
+      #---------------------------------------------------------------
+      # 15. Final status
+      #---------------------------------------------------------------
 
       - name: Finalize Integration Status
         if: always()
@@ -371,16 +423,16 @@ jobs:
 
     steps:
 
-      #----------------------------------------------------------------
-      # Checkout
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 1. Checkout
+      #---------------------------------------------------------------
 
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      #----------------------------------------------------------------
-      # Initialize
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 2. Initialize telemetry validation
+      #---------------------------------------------------------------
 
       - name: Initialize Telemetry Validation
         shell: bash
@@ -396,18 +448,25 @@ jobs:
               message: "Starting Jaeger trace validation"
             }'
 
-      #----------------------------------------------------------------
-      # Setup dependencies
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 3. Setup .NET 11 SDK
+      #---------------------------------------------------------------
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '11.0.x'
 
-      #----------------------------------------------------------------
-      # Wait for Jaeger
-      #----------------------------------------------------------------
+      - name: Verify .NET SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          dotnet --info
+
+      #---------------------------------------------------------------
+      # 4. Wait for Jaeger
+      #---------------------------------------------------------------
 
       - name: Wait for Jaeger Query Service
         shell: bash
@@ -417,7 +476,6 @@ jobs:
           READY=false
 
           for attempt in $(seq 1 30); do
-
             if curl -fsS \
               http://localhost:16686/api/services \
               >/dev/null; then
@@ -428,19 +486,18 @@ jobs:
 
             echo "Waiting for Jaeger: attempt $attempt/30"
             sleep 2
-
           done
 
-          if [ "$READY" != "true" ]; then
+          if [[ "$READY" != "true" ]]; then
             echo "::error::Jaeger did not become ready."
             exit 1
           fi
 
           echo "Jaeger query service is ready."
 
-      #----------------------------------------------------------------
-      # Build native C++23 library
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 5. Configure native C++23 library
+      #---------------------------------------------------------------
 
       - name: Configure Native C++23 Build
         working-directory: ${{ env.CPP_LIB_DIR }}
@@ -448,11 +505,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          cmake -S . -B build \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_STANDARD=23 \
+          cmake \
+            -S . \
+            -B build \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE="$DOTNET_CONFIGURATION" \
+            -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
-            -DCMAKE_CXX_EXTENSIONS=OFF
+            -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DBUILD_TESTING=ON
+
+      #---------------------------------------------------------------
+      # 6. Build native library
+      #---------------------------------------------------------------
 
       - name: Build Native Library
         working-directory: ${{ env.CPP_LIB_DIR }}
@@ -460,48 +525,27 @@ jobs:
         run: |
           set -euo pipefail
 
-          cmake --build build \
-            --config Release \
-            --target ProcessStringDLL \
+          cmake \
+            --build build \
+            --config "$DOTNET_CONFIGURATION" \
+            --target "$NATIVE_TARGET" \
             --parallel 4
 
-      #----------------------------------------------------------------
-      # Locate and inject library
-      #----------------------------------------------------------------
-
-      - name: Inject Native Library
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          LIB_FILE="$(find "${CPP_LIB_DIR}/build" \
-            -type f \
-            -name 'libProcessStringDLL.so' \
-            -print -quit)"
-
-          if [ -z "$LIB_FILE" ]; then
-            echo "::error::Native shared library not found."
-            exit 1
-          fi
-
-          DEST="${DOTNET_TEST_DIR}/bin/${DOTNET_CONFIGURATION}/${DOTNET_FRAMEWORK}"
-
-          mkdir -p "$DEST"
-
-          cp "$LIB_FILE" "$DEST/"
-
-          echo "Injected library: $DEST/libProcessStringDLL.so"
-
-      #----------------------------------------------------------------
-      # Managed build
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 7. Restore managed dependencies
+      #---------------------------------------------------------------
 
       - name: Restore .NET Dependencies
         working-directory: ${{ env.DOTNET_TEST_DIR }}
         shell: bash
         run: |
           set -euo pipefail
+
           dotnet restore
+
+      #---------------------------------------------------------------
+      # 8. Build managed tests
+      #---------------------------------------------------------------
 
       - name: Build .NET Tests
         working-directory: ${{ env.DOTNET_TEST_DIR }}
@@ -511,11 +555,49 @@ jobs:
 
           dotnet build \
             --configuration "$DOTNET_CONFIGURATION" \
+            --framework "$DOTNET_FRAMEWORK" \
             --no-restore
 
-      #----------------------------------------------------------------
-      # Execute instrumented tests
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 9. Locate and inject native library
+      #---------------------------------------------------------------
+
+      - name: Inject Native Library
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SEARCH_DIR="${CPP_LIB_DIR}/build"
+
+          LIB_FILE="$(
+            find "$SEARCH_DIR" \
+              \( -type f -o -type l \) \
+              -name 'libProcessStringDLL.so' \
+              -print -quit
+          )"
+
+          if [[ -z "$LIB_FILE" ]]; then
+            echo "::error::Native shared library not found."
+
+            find "$SEARCH_DIR" -maxdepth 6 -print
+            exit 1
+          fi
+
+          DEST="${DOTNET_TEST_DIR}/bin/${DOTNET_CONFIGURATION}/${DOTNET_FRAMEWORK}"
+
+          if [[ ! -d "$DEST" ]]; then
+            echo "::error::Managed test output directory not found: $DEST"
+            exit 1
+          fi
+
+          cp "$LIB_FILE" "$DEST/libProcessStringDLL.so"
+
+          echo "Native library injected:"
+          ls -lah "$DEST/libProcessStringDLL.so"
+
+      #---------------------------------------------------------------
+      # 10. Execute instrumented tests
+      #---------------------------------------------------------------
 
       - name: Run Tests with OpenTelemetry
         working-directory: ${{ env.DOTNET_TEST_DIR }}
@@ -525,7 +607,7 @@ jobs:
           OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
           OTEL_EXPORTER_OTLP_PROTOCOL: grpc
 
-          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/Release/net8.0
+          LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/${{ env.DOTNET_CONFIGURATION }}/${{ env.DOTNET_FRAMEWORK }}
 
         run: |
           set -euo pipefail
@@ -534,51 +616,79 @@ jobs:
             --no-build \
             --no-restore \
             --configuration "$DOTNET_CONFIGURATION" \
-            --logger "console;verbosity=normal"
+            --framework "$DOTNET_FRAMEWORK" \
+            --logger "console;verbosity=normal" \
+            --logger "trx;LogFileName=telemetry-tests.trx"
 
-      #----------------------------------------------------------------
-      # Verify traces in Jaeger
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 11. Verify actual traces in Jaeger
+      #---------------------------------------------------------------
 
       - name: Verify Trace Ingestion
         shell: bash
         run: |
           set -euo pipefail
 
-          SERVICES_URL="http://localhost:16686/api/services"
           SERVICE_NAME="CaseConversion-Test-Runner"
-
           TRACE_FOUND=false
 
-          for attempt in $(seq 1 15); do
+          for attempt in $(seq 1 20); do
 
-            RESPONSE="$(curl -fsS "$SERVICES_URL")"
+            RESPONSE="$(
+              curl -fsSG \
+                "http://localhost:16686/api/traces" \
+                --data-urlencode "service=$SERVICE_NAME" \
+                --data-urlencode "limit=1"
+            )" || RESPONSE=""
 
-            if echo "$RESPONSE" | jq -e \
-              --arg service "$SERVICE_NAME" \
-              '.data | index($service) != null' >/dev/null; then
+            if [[ -n "$RESPONSE" ]] && \
+              echo "$RESPONSE" | jq -e \
+                '.data | length > 0' >/dev/null; then
 
               TRACE_FOUND=true
               break
             fi
 
-            echo "Waiting for traces: attempt $attempt/15"
-            sleep 2
+            echo "Waiting for trace ingestion: attempt $attempt/20"
+            sleep 3
 
           done
 
-          if [ "$TRACE_FOUND" != "true" ]; then
+          if [[ "$TRACE_FOUND" != "true" ]]; then
             echo "::error::No traces found for $SERVICE_NAME"
-            echo "Jaeger services response:"
-            curl -fsS "$SERVICES_URL" | jq .
+
+            echo "Registered Jaeger services:"
+            curl -fsS \
+              http://localhost:16686/api/services | jq .
+
+            echo "Jaeger trace query:"
+            curl -sSG \
+              http://localhost:16686/api/traces \
+              --data-urlencode "service=$SERVICE_NAME" \
+              --data-urlencode "limit=1" | jq .
+
             exit 1
           fi
 
           echo "OpenTelemetry traces successfully received."
 
-      #----------------------------------------------------------------
-      # Final telemetry status
-      #----------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 12. Upload telemetry results
+      #---------------------------------------------------------------
+
+      - name: Upload Telemetry Test Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: telemetry-test-results
+          path: |
+            ${{ env.DOTNET_TEST_DIR }}/TestResults/
+          if-no-files-found: warn
+          retention-days: 14
+
+      #---------------------------------------------------------------
+      # 13. Final telemetry status
+      #---------------------------------------------------------------
 
       - name: Finalize Telemetry Status
         if: always()
