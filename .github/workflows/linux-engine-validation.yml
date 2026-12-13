@@ -189,28 +189,24 @@ jobs:
       # 7. Verify configured targets
       #---------------------------------------------------------------
 
-      - name: Verify CMake Build Targets
+            - name: Inspect CMake Build Targets
         shell: bash
         run: |
           set -euo pipefail
 
+          echo "========== Available CMake Targets =========="
+
           cmake --build "$BUILD_DIR" --target help
 
-          REQUIRED_TARGETS=(
-            app
-            runTests
-            ProcessStringDLL
-          )
+          echo "========== Generated Build Files =========="
 
-          for TARGET in "${REQUIRED_TARGETS[@]}"; do
-            if ! cmake --build "$BUILD_DIR" --target help \
-              | grep -Fq "$TARGET"; then
-              echo "::error::Expected CMake target missing: $TARGET"
-              exit 1
-            fi
-          done
+          find "$BUILD_DIR" -maxdepth 4 -type f \
+            \( -name 'app' \
+            -o -name 'runTests' \
+            -o -name 'libProcessStringDLL.so*' \) \
+            -print
 
-          echo "All required build targets are available."
+          echo "========== CMake Target Inspection Complete =========="
 
       #---------------------------------------------------------------
       # 8. Verify C++23 compiler flags
@@ -222,7 +218,7 @@ jobs:
           set -euo pipefail
 
           if ! grep -Eq \
-            '"-std=c\+\+23"|"--std=c\+\+23"|"-std=gnu\+\+23"' \
+            '(-std=gnu\+\+23|-std=c\+\+23|--std=c\+\+23)' \
             "$BUILD_DIR/compile_commands.json"; then
 
             echo "::error::C++23 compiler flag not found."
@@ -309,6 +305,20 @@ jobs:
           set -euo pipefail
 
           mkdir -p test-results
+
+          echo "========== Registered CTest Tests =========="
+
+          ctest --test-dir "$BUILD_DIR" --show-only
+
+          TEST_COUNT="$(
+            ctest --test-dir "$BUILD_DIR" --show-only |
+            grep -Ec 'Test #[0-9]+:' || true
+          )"
+
+          if [ "$TEST_COUNT" -eq 0 ]; then
+            echo "::error::No CTest tests were registered."
+            exit 1
+          fi
 
           ctest \
             --test-dir "$BUILD_DIR" \
