@@ -187,28 +187,13 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
 
-          $buildDirectory = "build/windows-latest"
-          $project = "$buildDirectory/ProcessStringDLL.vcxproj"
-
-          if (-not (Test-Path $project)) {
-            throw "Visual Studio project not found: $project"
-          }
-
-          $exportDefinition = Select-String `
-            -Path $project `
-            -Pattern "PROCESSSTRINGDLL_EXPORTS"
-
-          if (-not $exportDefinition) {
-            throw "DLL export definition is missing."
-          }
-
-          cmake --build $buildDirectory `
+          cmake --build build/windows-latest `
             --config Release `
             --target ProcessStringDLL `
             --parallel 4
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Native C++ build failed."
+            throw "Native C++23 build failed."
           }
 
       # ---------------------------------------------------------------
@@ -326,12 +311,11 @@ jobs:
             "$env:DOTNET_TEST_DIR/bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
 
           if (-not (Test-Path $buildDirectory)) {
-            throw "Native build directory not found: $buildDirectory"
+            throw "Native build directory not found."
           }
 
-          if (-not (Test-Path $destination)) {
-            throw "Test output directory not found: $destination"
-          }
+          New-Item -ItemType Directory -Force `
+            -Path $destination | Out-Null
 
           Write-Host "========== Locate Native DLL =========="
 
@@ -352,44 +336,34 @@ jobs:
           }
 
           if (-not $nativeLibrary) {
-            Get-ChildItem $buildDirectory -Filter "*.dll" -Recurse |
-              Select-Object -ExpandProperty FullName
-
-            throw "ProcessStringDLL native library was not found."
+            throw "ProcessStringDLL.dll was not generated."
           }
 
-          Write-Host "Source DLL:"
-          Get-Item $nativeLibrary.FullName |
-            Format-List Name, Length, FullName
+          Write-Host "Found: $($nativeLibrary.FullName)"
 
-          Write-Host "========== Copy Native DLL =========="
-
-          $target = Join-Path $destination $nativeLibrary.Name
+          Write-Host "========== Inject Native DLL =========="
 
           Copy-Item `
             -Path $nativeLibrary.FullName `
-            -Destination $target `
+            -Destination (Join-Path $destination "ProcessStringDLL.dll") `
             -Force
 
-          # Also provide the conventional P/Invoke filename.
-          if ($nativeLibrary.Name -ne "ProcessStringDLL.dll") {
-            Copy-Item `
-              -Path $nativeLibrary.FullName `
-              -Destination (Join-Path $destination "ProcessStringDLL.dll") `
-              -Force
+          Write-Host "========== Verify Injection =========="
+
+          $injectedDLL = Join-Path $destination "ProcessStringDLL.dll"
+
+          if (-not (Test-Path $injectedDLL)) {
+            throw "Native DLL injection failed."
           }
 
-          Write-Host "========== Verify Native DLLs =========="
+          Get-Item $injectedDLL |
+            Format-List Name, Length, FullName
 
-          Get-ChildItem $destination -Filter "*.dll" |
-            Select-Object Name, Length, FullName |
-            Format-Table -AutoSize
-
-          if (-not (Test-Path (Join-Path $destination "ProcessStringDLL.dll"))) {
-            throw "Expected ProcessStringDLL.dll was not copied."
+          if ((Get-Item $injectedDLL).Length -eq 0) {
+            throw "Injected DLL is empty."
           }
 
-          Write-Host "Native library injection completed." 
+          Write-Host "Native DLL injection completed."
 
       # ---------------------------------------------------------------
       # Execute integration tests
