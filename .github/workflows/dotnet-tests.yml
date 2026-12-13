@@ -419,33 +419,77 @@ jobs:
           }
 
       #---------------------------------------------------------------
-      # 14. Execute integration tests
+      # Run Integration Tests - Linux and macOS
       #---------------------------------------------------------------
 
-      - name: Run Integration Tests
+      - name: Run Integration Tests (Unix)
+        if: runner.os != 'Windows'
         working-directory: ${{ env.DOTNET_TEST_DIR }}
         shell: bash
         env:
           OTEL_SERVICE_NAME: CaseConversion-Test-Runner
-
           LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/${{ env.DOTNET_CONFIGURATION }}/${{ env.DOTNET_FRAMEWORK }}
           DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/${{ env.DOTNET_CONFIGURATION }}/${{ env.DOTNET_FRAMEWORK }}
-
         run: |
           set -euo pipefail
-
-          echo "Running integration tests"
-          echo "Framework: $DOTNET_FRAMEWORK"
-          echo "Configuration: $DOTNET_CONFIGURATION"
 
           dotnet test \
             --no-build \
             --no-restore \
             --configuration "$DOTNET_CONFIGURATION" \
             --framework "$DOTNET_FRAMEWORK" \
-            --results-directory TestResults \
             --logger "console;verbosity=normal" \
             --logger "trx;LogFileName=integration-tests.trx"
+
+      #---------------------------------------------------------------
+      # Run Integration Tests - Windows
+      #---------------------------------------------------------------
+
+      - name: Run Integration Tests (Windows)
+        if: runner.os == 'Windows'
+        working-directory: ${{ env.DOTNET_TEST_DIR }}
+        shell: pwsh
+        env:
+          OTEL_SERVICE_NAME: CaseConversion-Test-Runner
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $nativeDirectory = Join-Path `
+            $env:GITHUB_WORKSPACE `
+            "$env:DOTNET_TEST_DIR/bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
+
+          $nativeDLL = Join-Path $nativeDirectory "ProcessStringDLL.dll"
+
+          if (-not (Test-Path $nativeDLL)) {
+            throw "Native DLL missing: $nativeDLL"
+          }
+
+          # Configure native DLL and dependent DLL resolution.
+          $env:PATH = "$nativeDirectory;$env:PATH"
+
+          Write-Host "========== .NET Runtime =========="
+          dotnet --info
+
+          Write-Host "========== Native DLL =========="
+          Get-Item $nativeDLL |
+            Format-List FullName, Length
+
+          Write-Host "========== PATH =========="
+          Write-Host $env:PATH
+
+          Write-Host "========== Execute Integration Tests =========="
+
+          dotnet test `
+            --no-build `
+            --no-restore `
+            --configuration $env:DOTNET_CONFIGURATION `
+            --framework $env:DOTNET_FRAMEWORK `
+            --logger "console;verbosity=normal" `
+            --logger "trx;LogFileName=windows-integration-tests.trx"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows integration tests failed."
+          }
 
       #---------------------------------------------------------------
       # 15. Upload test results
