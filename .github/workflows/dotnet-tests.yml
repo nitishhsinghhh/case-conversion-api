@@ -139,7 +139,7 @@ jobs:
       #---------------------------------------------------------------
       # 5. Configure native C++23 build - Unix
       #---------------------------------------------------------------
-
+ 
       - name: Configure Native Build (Unix)
         if: runner.os != 'Windows'
         working-directory: ${{ env.CPP_LIB_DIR }}
@@ -147,16 +147,20 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "C++ Standard: $CXX_STANDARD"
+          echo "Build Configuration: $DOTNET_CONFIGURATION"
+
           cmake \
             -S . \
             -B build \
             -G Ninja \
-            -DCMAKE_BUILD_TYPE="$BUILD_CONFIGURATION" \
+            -DCMAKE_BUILD_TYPE="$DOTNET_CONFIGURATION" \
             -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
             -DCMAKE_CXX_EXTENSIONS=OFF \
             -DBUILD_TESTING=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
 
       #---------------------------------------------------------------
       # 6. Build native library - Unix
