@@ -310,8 +310,8 @@ jobs:
 
           echo "Injected native library:"
           ls -lh "$DEST/${{ matrix.native_library }}"
-
-      - name: Inject Native Library (Windows)
+      
+      - name: Inject and Verify Native Library (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -333,10 +333,11 @@ jobs:
             throw "Test output directory not found: $destination"
           }
 
-          # Find the DLL regardless of whether it is in Release or the build root.
+          Write-Host "========== Locate Native DLL =========="
+
           $nativeLibrary = Get-ChildItem `
             -Path $buildDirectory `
-            -Filter "libProcessStringDLL.dll" `
+            -Filter "ProcessStringDLL.dll" `
             -File `
             -Recurse |
             Select-Object -First 1
@@ -344,35 +345,51 @@ jobs:
           if (-not $nativeLibrary) {
             $nativeLibrary = Get-ChildItem `
               -Path $buildDirectory `
-              -Filter "ProcessStringDLL.dll" `
+              -Filter "libProcessStringDLL.dll" `
               -File `
               -Recurse |
               Select-Object -First 1
           }
 
           if (-not $nativeLibrary) {
-            Write-Host "Available DLL files:"
             Get-ChildItem $buildDirectory -Filter "*.dll" -Recurse |
               Select-Object -ExpandProperty FullName
 
-            throw "ProcessStringDLL.dll was not found."
+            throw "ProcessStringDLL native library was not found."
           }
 
-          $target = Join-Path $destination "ProcessStringDLL.dll"
+          Write-Host "Source DLL:"
+          Get-Item $nativeLibrary.FullName |
+            Format-List Name, Length, FullName
+
+          Write-Host "========== Copy Native DLL =========="
+
+          $target = Join-Path $destination $nativeLibrary.Name
 
           Copy-Item `
             -Path $nativeLibrary.FullName `
             -Destination $target `
             -Force
 
-          if (-not (Test-Path $target)) {
-            throw "Native DLL injection failed: $target"
+          # Also provide the conventional P/Invoke filename.
+          if ($nativeLibrary.Name -ne "ProcessStringDLL.dll") {
+            Copy-Item `
+              -Path $nativeLibrary.FullName `
+              -Destination (Join-Path $destination "ProcessStringDLL.dll") `
+              -Force
           }
 
-          Write-Host "Native library successfully injected:"
-          Get-Item $target | Format-List Name, Length, FullName
+          Write-Host "========== Verify Native DLLs =========="
 
-            
+          Get-ChildItem $destination -Filter "*.dll" |
+            Select-Object Name, Length, FullName |
+            Format-Table -AutoSize
+
+          if (-not (Test-Path (Join-Path $destination "ProcessStringDLL.dll"))) {
+            throw "Expected ProcessStringDLL.dll was not copied."
+          }
+
+          Write-Host "Native library injection completed." 
 
       # ---------------------------------------------------------------
       # Execute integration tests
@@ -397,6 +414,7 @@ jobs:
             --logger "console;verbosity=normal" \
             --logger "trx;LogFileName=integration-tests.trx"
       
+      
       - name: Run Integration Tests (Windows)
         if: runner.os == 'Windows'
         working-directory: ${{ env.DOTNET_TEST_DIR }}
@@ -413,23 +431,34 @@ jobs:
           Write-Host "========== Runtime Information =========="
           dotnet --info
 
-          Write-Host "========== Native Library =========="
+          Write-Host "========== Verify Native DLL =========="
 
-          if (-not (Test-Path "$nativeDirectory/ProcessStringDLL.dll")) {
-            throw "Native DLL missing: $nativeDirectory"
+          $nativeDll = Join-Path $nativeDirectory "ProcessStringDLL.dll"
+
+          if (-not (Test-Path $nativeDll)) {
+            throw "Native DLL missing: $nativeDll"
           }
 
-          Get-Item "$nativeDirectory/ProcessStringDLL.dll" |
+          Get-Item $nativeDll |
             Format-List Name, Length, FullName
+
+          Write-Host "========== Configure Native DLL Search =========="
 
           $env:PATH = "$nativeDirectory;$env:PATH"
 
+          Write-Host "Native directory: $nativeDirectory"
+
           Write-Host "========== Execute Integration Tests =========="
+
+          New-Item -ItemType Directory -Force -Path "TestResults" |
+            Out-Null
 
           dotnet test `
             --no-build `
             --no-restore `
             --configuration $env:DOTNET_CONFIGURATION `
+            --framework $env:DOTNET_FRAMEWORK `
+            --results-directory "TestResults" `
             --logger "console;verbosity=detailed" `
             --logger "trx;LogFileName=windows-integration-tests.trx"
 
@@ -444,7 +473,6 @@ jobs:
           name: windows-integration-test-results
           path: |
             ${{ env.DOTNET_TEST_DIR }}/TestResults/
-            ${{ env.DOTNET_TEST_DIR }}/windows-integration-tests.trx
           if-no-files-found: warn
           retention-days: 14
 
