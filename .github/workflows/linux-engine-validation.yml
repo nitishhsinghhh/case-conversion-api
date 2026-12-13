@@ -189,7 +189,7 @@ jobs:
       # 7. Verify configured targets
       #---------------------------------------------------------------
 
-            - name: Inspect CMake Build Targets
+      - name: Inspect CMake Build Targets
         shell: bash
         run: |
           set -euo pipefail
