@@ -193,7 +193,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "MSVC compiler verification failed."
           }
-            
+
       #---------------------------------------------------------------
       # 5. Validate project structure
       #---------------------------------------------------------------
@@ -235,24 +235,38 @@ jobs:
             -DBUILD_TESTING=ON \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
+      
       - name: Configure - Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
 
+          $cppRoot = $env:CPP_ROOT
+          $buildDir = Join-Path $cppRoot $env:BUILD_DIR
+          $cppStandard = [int]$env:CXX_STANDARD
+
+          Write-Host "C++ Standard: $cppStandard"
+          Write-Host "Build Directory: $buildDir"
+
+          if ($cppStandard -ne 23) {
+            throw "Expected C++23, received: $cppStandard"
+          }
+
           cmake `
-            -S "$env:CPP_ROOT" `
-            -B "$env:CPP_ROOT/$env:BUILD_DIR" `
+            -S "$cppRoot" `
+            -B "$buildDir" `
             -A x64 `
-            -DCMAKE_CXX_STANDARD=$env:CXX_STANDARD `
+            "-DCMAKE_CXX_STANDARD=$cppStandard" `
             -DCMAKE_CXX_STANDARD_REQUIRED=ON `
             -DCMAKE_CXX_EXTENSIONS=OFF `
-            -DBUILD_TESTING=ON
+            -DBUILD_TESTING=ON `
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
           if ($LASTEXITCODE -ne 0) {
             throw "CMake configuration failed."
           }
+
 
       #---------------------------------------------------------------
       # 7. Build native project
