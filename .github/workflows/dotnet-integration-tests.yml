@@ -394,6 +394,7 @@ jobs:
             --configuration "$DOTNET_CONFIGURATION" \
             --logger "console;verbosity=normal"
 
+      
       - name: Run Integration Tests (Windows)
         if: runner.os == 'Windows'
         working-directory: ${{ env.DOTNET_TEST_DIR }}
@@ -407,17 +408,43 @@ jobs:
             $env:GITHUB_WORKSPACE `
             "$env:DOTNET_TEST_DIR/bin/$env:DOTNET_CONFIGURATION/$env:DOTNET_FRAMEWORK"
 
+          Write-Host "========== Runtime Information =========="
+          dotnet --info
+
+          Write-Host "========== Native Library =========="
+
+          if (-not (Test-Path "$nativeDirectory/ProcessStringDLL.dll")) {
+            throw "Native DLL missing: $nativeDirectory"
+          }
+
+          Get-Item "$nativeDirectory/ProcessStringDLL.dll" |
+            Format-List Name, Length, FullName
+
           $env:PATH = "$nativeDirectory;$env:PATH"
+
+          Write-Host "========== Execute Integration Tests =========="
 
           dotnet test `
             --no-build `
             --no-restore `
             --configuration $env:DOTNET_CONFIGURATION `
-            --logger "console;verbosity=normal"
+            --logger "console;verbosity=detailed" `
+            --logger "trx;LogFileName=windows-integration-tests.trx"
 
           if ($LASTEXITCODE -ne 0) {
-            throw "Windows integration tests failed."
+            throw "Windows integration tests failed with exit code $LASTEXITCODE."
           }
+
+      - name: Upload Windows Test Results
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-integration-test-results
+          path: |
+            ${{ env.DOTNET_TEST_DIR }}/TestResults/
+            ${{ env.DOTNET_TEST_DIR }}/windows-integration-tests.trx
+          if-no-files-found: warn
+          retention-days: 14
 
       # ---------------------------------------------------------------
       # Finalize structured workflow status
