@@ -126,11 +126,13 @@ jobs:
 
           choco install cmake ninja --yes --no-progress
 
+      
       #---------------------------------------------------------------
       # 4. Verify platform toolchain
       #---------------------------------------------------------------
 
-      - name: Verify Toolchain
+      - name: Verify Toolchain - Linux and macOS
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -142,15 +144,56 @@ jobs:
           cmake --version
 
           echo "========== Compiler =========="
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cl.exe
-          else
-            c++ --version
-          fi
+          c++ --version
 
-          echo "========== CMake Generator =========="
-          cmake --help
+      - name: Verify Toolchain - Windows MSVC
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
 
+          Write-Host "========== Platform =========="
+          Get-ComputerInfo | Select-Object WindowsProductName, OsArchitecture
+
+          Write-Host "========== CMake =========="
+          cmake --version
+
+          Write-Host "========== Locate Visual Studio =========="
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} `
+            "Microsoft Visual Studio\Installer\vswhere.exe"
+
+          if (-not (Test-Path $vswhere)) {
+            throw "Visual Studio Installer vswhere.exe not found."
+          }
+
+          $vsPath = & $vswhere `
+            -latest `
+            -products '*' `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath
+
+          if (-not $vsPath) {
+            throw "Visual Studio C++ x64 build tools not found."
+          }
+
+          $vcvars64 = Join-Path $vsPath `
+            "VC\Auxiliary\Build\vcvars64.bat"
+
+          if (-not (Test-Path $vcvars64)) {
+            throw "MSVC vcvars64.bat not found: $vcvars64"
+          }
+
+          Write-Host "Visual Studio: $vsPath"
+          Write-Host "========== MSVC Compiler =========="
+
+          $command = 'call "' + $vcvars64 + '" && cl.exe'
+          & $env:ComSpec /c $command
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "MSVC compiler verification failed."
+          }
+            
       #---------------------------------------------------------------
       # 5. Validate project structure
       #---------------------------------------------------------------
