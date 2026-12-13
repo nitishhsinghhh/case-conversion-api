@@ -3,7 +3,7 @@
 # SYSTEM      : CaseConversionAPI Infrastructure
 # SUBSYSTEM   : Docker Orchestration & Image Distribution
 # COMPONENT   : docker-hub-distribution
-# VERSION     : 2.0
+# VERSION     : 2.1
 #
 # DESCRIPTION : Builds and distributes Backend and Frontend images
 #               to Docker Hub using Docker Buildx, GHA caching,
@@ -18,14 +18,16 @@ name: "Docker Hub Distribution"
 
 on:
   push:
-    branches: ["main"]
+    branches:
+      - main
     paths:
       - "Backend/**"
       - "Frontend/**"
       - ".github/workflows/docker-hub-distribution.yml"
 
   pull_request:
-    branches: ["main"]
+    branches:
+      - main
     paths:
       - "Backend/**"
       - "Frontend/**"
@@ -43,40 +45,49 @@ concurrency:
 env:
   BACKEND_IMAGE: nitishhsinghhh/word-case-api
   FRONTEND_IMAGE: nitishhsinghhh/word-case-ui
-  DOTNET_VERSION: "11.0.x"
+  DOTNET_VERSION: "11.0"
   DOTNET_TFM: "net11.0"
   CXX_STANDARD: "23"
 
 jobs:
+
+  #====================================================================
+  # JOB: Docker Build and Distribution
+  #====================================================================
+
   docker:
+
     name: "Build and Distribute Docker Images"
+
     runs-on: ubuntu-latest
+
     timeout-minutes: 45
 
     steps:
-      # ------------------------------------------------------------
-      # Checkout
-      # ------------------------------------------------------------
+
+      #---------------------------------------------------------------
+      # 1. Checkout Repository
+      #---------------------------------------------------------------
 
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # ------------------------------------------------------------
-      # Initialization
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 2. Initialize Workflow
+      #---------------------------------------------------------------
 
       - name: Initialize Workflow Logs
         shell: bash
         run: |
           set -euo pipefail
 
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
-          jq -n -c \
-            --arg timestamp "${TIMESTAMP}" \
-            --arg repository "${GITHUB_REPOSITORY}" \
-            --arg event "${GITHUB_EVENT_NAME}" \
-            --arg ref "${GITHUB_REF}" \
+          jq -nc \
+            --arg timestamp "$TIMESTAMP" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg event "$GITHUB_EVENT_NAME" \
+            --arg ref "$GITHUB_REF" \
             '{
               timestamp: $timestamp,
               repository: $repository,
@@ -85,19 +96,45 @@ jobs:
               stage: "DOCKER_DISTRIBUTION_START"
             }'
 
-          echo "Backend target: .NET ${DOTNET_VERSION}, ${DOTNET_TFM}, C++${CXX_STANDARD}"
+          echo "Backend image: ${BACKEND_IMAGE}"
           echo "Frontend image: ${FRONTEND_IMAGE}"
+          echo ".NET SDK: ${DOTNET_VERSION}"
+          echo ".NET Framework: ${DOTNET_TFM}"
+          echo "C++ Standard: ${CXX_STANDARD}"
 
-      # ------------------------------------------------------------
-      # Docker Buildx
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 3. Verify Dockerfile Configuration
+      #---------------------------------------------------------------
+
+      - name: Validate Docker Build Configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REQUIRED_FILES=(
+            "Backend/Dockerfile"
+            "Frontend/Dockerfile"
+          )
+
+          for FILE in "${REQUIRED_FILES[@]}"; do
+            if [[ ! -f "$FILE" ]]; then
+              echo "::error::Required Dockerfile missing: $FILE"
+              exit 1
+            fi
+          done
+
+          echo "Docker build configuration validated."
+
+      #---------------------------------------------------------------
+      # 4. Configure Docker Buildx
+      #---------------------------------------------------------------
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # ------------------------------------------------------------
-      # Backend Image Metadata
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 5. Extract Backend Metadata
+      #---------------------------------------------------------------
 
       - name: Extract Backend Docker Metadata
         id: backend-meta
@@ -110,9 +147,9 @@ jobs:
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
 
-      # ------------------------------------------------------------
-      # Frontend Image Metadata
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 6. Extract Frontend Metadata
+      #---------------------------------------------------------------
 
       - name: Extract Frontend Docker Metadata
         id: frontend-meta
@@ -125,9 +162,9 @@ jobs:
             type=sha,format=short
             type=raw,value=latest,enable={{is_default_branch}}
 
-      # ------------------------------------------------------------
-      # Registry Authentication
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 7. Docker Hub Authentication
+      #---------------------------------------------------------------
 
       - name: Login to Docker Hub
         if: github.event_name != 'pull_request'
@@ -136,9 +173,9 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      # ------------------------------------------------------------
-      # Backend Build and Distribution
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 8. Build and Push Backend
+      #---------------------------------------------------------------
 
       - name: Build and Push Backend Image
         id: backend-build
@@ -163,9 +200,9 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      # ------------------------------------------------------------
-      # Frontend Build and Distribution
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 9. Build and Push Frontend
+      #---------------------------------------------------------------
 
       - name: Build and Push Frontend Image
         id: frontend-build
@@ -185,9 +222,9 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      # ------------------------------------------------------------
-      # Build Summary
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 10. Report Build Results
+      #---------------------------------------------------------------
 
       - name: Report Image Build Results
         if: always()
@@ -200,32 +237,39 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Backend image: ${BACKEND_IMAGE}"
-          echo "Backend digest: ${BACKEND_DIGEST:-not-generated}"
-          echo "Backend tags:"
+          echo "========== Backend Image =========="
+
+          echo "Image: ${BACKEND_IMAGE}"
+          echo "Digest: ${BACKEND_DIGEST:-not-generated}"
+
           printf '%s\n' "${BACKEND_TAGS:-none}"
 
-          echo "Frontend image: ${FRONTEND_IMAGE}"
-          echo "Frontend digest: ${FRONTEND_DIGEST:-not-generated}"
-          echo "Frontend tags:"
+          echo "========== Frontend Image =========="
+
+          echo "Image: ${FRONTEND_IMAGE}"
+          echo "Digest: ${FRONTEND_DIGEST:-not-generated}"
+
           printf '%s\n' "${FRONTEND_TAGS:-none}"
 
-      # ------------------------------------------------------------
-      # Final Status
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 11. Finalize Workflow
+      #---------------------------------------------------------------
 
       - name: Finalize Workflow Logs
         if: always()
         shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          STATUS="${{ job.status }}"
+          set -euo pipefail
 
-          jq -n -c \
-            --arg timestamp "${TIMESTAMP}" \
-            --arg status "${STATUS}" \
-            --arg backend "${BACKEND_IMAGE}" \
-            --arg frontend "${FRONTEND_IMAGE}" \
+          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          jq -nc \
+            --arg timestamp "$TIMESTAMP" \
+            --arg status "$JOB_STATUS" \
+            --arg backend "$BACKEND_IMAGE" \
+            --arg frontend "$FRONTEND_IMAGE" \
             '{
               timestamp: $timestamp,
               event: "DOCKER_DISTRIBUTION_COMPLETE",
