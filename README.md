@@ -4,7 +4,7 @@ A cross-platform systems engineering project exploring high-performance native e
 
 The platform has been modernized across its native engine, managed backend, build configuration, automated tests, container infrastructure, and developer tooling to establish a consistent C++23 and .NET 11 technology baseline.
 
-<img width="1024" height="384" alt="API" src="Assets/logo.jpeg"/>
+<img width="1024" height="384" alt="API" src="Assets/logo_V1.1.jpeg"/>
 
 ![C++ CI](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/native-engine-ci.yml?branch=main&label=Engine%3A%20Native&style=flat-square)
 ![.NET API Status](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/dotnet-tests.yml?branch=main&label=Gateway%3A%20.NET%2011&style=flat-square)
