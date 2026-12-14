@@ -154,7 +154,7 @@ jobs:
           jq -e 'type == "array" and length > 0' \
             "${CPP_ROOT}/build/compile_commands.json"
 
-          test -f "${CPP_ROOT}/build/libProcessStringDLL.so"
+          test -f "${CPP_ROOT}/build/ProcessStringDLL.so"
 
           echo "Native shared library verified."
 
@@ -205,7 +205,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          NATIVE_LIBRARY="${CPP_ROOT}/build/libProcessStringDLL.so"
+          NATIVE_LIBRARY="${CPP_ROOT}/build/ProcessStringDLL.so"
           API_OUTPUT="${API_ROOT}/bin/Release/${DOTNET_TFM}"
 
           test -f "${NATIVE_LIBRARY}"
@@ -217,8 +217,8 @@ jobs:
           # Native library beside the managed application.
           cp "${NATIVE_LIBRARY}" "${API_OUTPUT}/"
 
-          ls -lh "${API_ROOT}/libProcessStringDLL.so"
-          ls -lh "${API_OUTPUT}/libProcessStringDLL.so"
+          ls -lh "${API_ROOT}/ProcessStringDLL.so"
+          ls -lh "${API_OUTPUT}/ProcessStringDLL.so"
 
       - name: Start .NET 11 API
         shell: bash
