@@ -136,6 +136,11 @@ target_link_libraries(ProcessStringDLL
 
 set_target_properties(ProcessStringDLL PROPERTIES
     OUTPUT_NAME "ProcessStringDLL"
+
+    # windows: ProcessStringDLL.dll
+    PREFIX ""
+
+    # macOS: libProcessStringDLL.dylib
     VERSION "${PROJECT_VERSION}"
     SOVERSION "${PROJECT_VERSION_MAJOR}"
 )

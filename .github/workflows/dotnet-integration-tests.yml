@@ -73,7 +73,7 @@ jobs:
 
           - os: windows-latest
             build_directory: windows-latest
-            native_library: libProcessStringDLL.dll
+            native_library: ProcessStringDLL.dll
 
     steps:
 
