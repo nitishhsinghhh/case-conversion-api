@@ -74,7 +74,7 @@ jobs:
             native_library: libProcessStringDLL.dylib
 
           - os: windows-latest
-            native_library: ProcessStringDLL.dll
+            native_library: libProcessStringDLL.dll
 
     steps:
 
