@@ -427,7 +427,7 @@ jobs:
         working-directory: ${{ env.DOTNET_TEST_DIR }}
         shell: bash
         env:
-          OTEL_SERVICE_NAME: CaseConversion-Test-Runner
+          OTEL_SERVICE_NAME: CaseConversion-Gateway
           LD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/${{ env.DOTNET_CONFIGURATION }}/${{ env.DOTNET_FRAMEWORK }}
           DYLD_LIBRARY_PATH: ${{ github.workspace }}/${{ env.DOTNET_TEST_DIR }}/bin/${{ env.DOTNET_CONFIGURATION }}/${{ env.DOTNET_FRAMEWORK }}
         run: |
@@ -450,7 +450,7 @@ jobs:
         working-directory: ${{ env.DOTNET_TEST_DIR }}
         shell: pwsh
         env:
-          OTEL_SERVICE_NAME: CaseConversion-Test-Runner
+          OTEL_SERVICE_NAME: CaseConversion-Gateway
         run: |
           $ErrorActionPreference = "Stop"
 
@@ -762,7 +762,7 @@ jobs:
         working-directory: ${{ env.DOTNET_TEST_DIR }}
         shell: bash
         env:
-          OTEL_SERVICE_NAME: CaseConversion-Test-Runner
+          OTEL_SERVICE_NAME: CaseConversion-Gateway
           OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
           OTEL_EXPORTER_OTLP_PROTOCOL: grpc
 
@@ -784,21 +784,28 @@ jobs:
       # 12. Verify actual traces in Jaeger
       #---------------------------------------------------------------
 
+      
       - name: Verify Trace Ingestion
         shell: bash
         run: |
           set -euo pipefail
 
-          SERVICE_NAME="CaseConversion-Test-Runner"
+          SERVICE_NAME="CaseConversion-Gateway"
           TRACE_FOUND=false
+
+          echo "========================================"
+          echo "Jaeger Trace Verification"
+          echo "========================================"
+
+          echo "Expected service: ${SERVICE_NAME}"
 
           for attempt in $(seq 1 20); do
 
             RESPONSE="$(
               curl -fsSG \
                 "http://localhost:16686/api/traces" \
-                --data-urlencode "service=$SERVICE_NAME" \
-                --data-urlencode "limit=1"
+                --data-urlencode "service=${SERVICE_NAME}" \
+                --data-urlencode "limit=10"
             )" || RESPONSE=""
 
             if [[ -n "$RESPONSE" ]] && \
@@ -806,31 +813,40 @@ jobs:
                 '.data | length > 0' >/dev/null; then
 
               TRACE_FOUND=true
+
+              echo "Traces successfully received."
               break
             fi
 
-            echo "Waiting for trace ingestion: attempt $attempt/20"
+            echo "Waiting for trace ingestion: attempt ${attempt}/20"
+
             sleep 3
 
           done
 
+          echo "========================================"
+
           if [[ "$TRACE_FOUND" != "true" ]]; then
-            echo "::error::No traces found for $SERVICE_NAME"
+
+            echo "::error::No traces found for ${SERVICE_NAME}"
 
             echo "Registered Jaeger services:"
+
             curl -fsS \
               http://localhost:16686/api/services | jq .
 
             echo "Jaeger trace query:"
+
             curl -sSG \
-              http://localhost:16686/api/traces \
-              --data-urlencode "service=$SERVICE_NAME" \
-              --data-urlencode "limit=1" | jq .
+              "http://localhost:16686/api/traces" \
+              --data-urlencode "service=${SERVICE_NAME}" \
+              --data-urlencode "limit=10" | jq .
 
             exit 1
           fi
 
-          echo "OpenTelemetry traces successfully received."
+          echo "OpenTelemetry trace validation passed."
+          echo "Service: ${SERVICE_NAME}"
 
       #---------------------------------------------------------------
       # 13. Upload telemetry results
