@@ -1,13 +1,11 @@
 # High-Performance String Processing: A Polyglot Architecture
 
-A cross-platform systems engineering project exploring high-performance native execution, managed/unmanaged interoperability, deterministic memory ownership, and production-oriented service orchestration. The platform combines a C++23 processing engine with a .NET 11 REST gateway through a custom C-style ABI, supported by automated testing, containerized build infrastructure, observability, and CI/CD automation.
-
-The platform has been modernized across its native engine, managed backend, build configuration, automated tests, container infrastructure, and developer tooling to establish a consistent C++23 and .NET 11 technology baseline.
+This project is a high-concurrency, cross-platform string processing and spell-check service system engineered around a native C++17 execution core integrated with a .NET 8 managed runtime through a custom C-style ABI layer. The architecture demonstrates low-level managed/unmanaged interoperability, deterministic memory ownership, and scalable service orchestration while applying Strategy and Factory design patterns within an immutable Docker-driven deployment pipeline.
 
 <img width="1024" height="384" alt="API" src="Assets/logo.jpeg"/>
 
 ![C++ CI](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/native-engine-ci.yml?branch=main&label=Engine%3A%20Native&style=flat-square)
-![.NET API Status](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/dotnet-tests.yml?branch=main&label=Gateway%3A%20.NET%2011&style=flat-square)
+![.NET API Status](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/dotnet-tests.yml?branch=main&label=Gateway%3A%20.NET%208&style=flat-square)
 ![.NET API Integration Tests](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/dotnet-integration-tests.yml?branch=main&label=Integration%20Tests&style=flat-square)
 ![Full Project Build](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/native-engine-ci_Non_DLL.yml?branch=main&label=Build%3A%20Multi-OS&style=flat-square)
 ![Docker Push](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/docker-hub-distribution.yml?branch=main&label=Registry%3A%20Image&style=flat-square)
@@ -16,8 +14,8 @@ The platform has been modernized across its native engine, managed backend, buil
 ![Telemetry E2E](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/telemetry-e2e-verification.yml?branch=main&label=Observability%3A%20E2E&style=flat-square)
 ![Security Audit](https://img.shields.io/github/actions/workflow/status/nitishhsinghhh/case-conversion-api/security-analysis.yml?branch=main&label=Security%3A%20CodeQL&style=flat-square)
 
-![C++](https://img.shields.io/badge/C++-23-00599C?style=flat-square&logo=cplusplus&logoColor=white)
-![.NET](https://img.shields.io/badge/.NET-11.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)
+![C++](https://img.shields.io/badge/C++-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)
+![.NET](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)
 ![React](https://img.shields.io/badge/React-TS-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![YAML](https://img.shields.io/badge/YAML-Config-CB171E?style=flat-square&logo=yaml&logoColor=white)
 ![Tests](https://img.shields.io/badge/Tests-GoogleTest-007ACC?style=flat-square&logo=google&logoColor=white)
@@ -33,39 +31,44 @@ The platform has been modernized across its native engine, managed backend, buil
 ## Table of Contents
 
 * [Why This Exists](#why-this-exists)
-* [Platform Modernization: C++23 & .NET 11](#platform-modernization-c23--net-11)
+* [Long-Term Platform Vision](#long-term-platform-vision)
 * [System Architecture](#system-architecture)
 * [Governance and Decision Tracking](#governance-and-decision-tracking)
+* [CI/CD & Deployment Pipeline](#cicd--deployment-pipeline)
+* [Infrastructure Maintenance](#infrastructure-maintenance)
+* [Technical Documentation](#technical-documentation)
+* [Components](#components)
+  * [1. Core Logic: Native Conversion Engine](#1-core-logic-native-conversion-engine)
+  * [2. Managed Gateway: .NET REST API](#2-managed-gateway-net-rest-api)
+  * [3. Presentation Layer: Modern Web Interface](#3-presentation-layer-modern-web-interface)
 * [Engineering Deep Dive](#engineering-deep-dive)
   * [1. Concurrency & Thread-Safety](#1-concurrency--thread-safety)
   * [2. Design Patterns Used](#2-design-patterns-used)
+    * [Architectural and Interop Patterns](#architectural-and-interop-patterns)
+    * [Native Execution Core (C++17)](#native-execution-core-c17)
+    * [Managed Infrastructure (.NET 8)](#managed-infrastructure-net-8)
   * [3. Defensive Interop Design](#3-defensive-interop-design)
   * [4. Telemetry & Observability](#4-telemetry--observability)
   * [5. Hardware-Specific Optimization (Apple M2)](#5-hardware-specific-optimization-apple-m2)
   * [6. Reliability and Fault Tolerance](#6-reliability-and-fault-tolerance)
   * [7. Native-to-Managed Memory Ownership Model](#7-native-to-managed-memory-ownership-model)
   * [8. Performance Benchmarks and Engineering Insights](#8-performance-benchmarks-and-engineering-insights)
+    * [Key Performance Drivers](#key-performance-drivers)
   * [9. The Challenge of Native Compilation on Apple Silicon](#9-the-challenge-of-native-compilation-on-apple-silicon)
   * [10. Automated PR Workflow (Local Orchestration)](#10-automated-pr-workflow-local-orchestration)
   * [11. Cross-Platform Build Engineering and Validation](#11-cross-platform-build-engineering-and-validation)
 * [Quick Start](#quick-start)
-  * [Prerequisites](#prerequisites)
-  * [Authentication & API Contract](#authentication--api-contract)
-    * [1. Obtain Bearer Token](#1-obtain-bearer-token)
-    * [2. Execute Conversion](#2-execute-conversion)
   * [Run the Load-Balanced Cluster](#run-the-load-balanced-cluster)
 * [Project Timeline and Roadmap](#project-timeline-and-roadmap)
 * [Release and Versioning](#release-and-versioning)
-
-[↑ Back to Top](#high-performance-string-processing-a-polyglot-architecture)
 
 ---
 
 ## Why This Exists
 
 Most string-processing APIs are implemented entirely in managed runtimes.
-This project explores a hybrid architecture where high-performance native C++23
-processing is exposed safely through a modern .NET 11 web stack using a custom
+This project explores a hybrid architecture where high-performance native C++17
+processing is exposed safely through a modern .NET 8 web stack using a custom
 C-style ABI layer.
 
 The primary goal is to demonstrate:
@@ -75,56 +78,6 @@ The primary goal is to demonstrate:
 * Cross-platform native compilation
 * High-concurrency REST orchestration
 * Production-grade observability and deployment
-
----
-
-## Platform Modernization: C++23 & .NET 11
-
-The platform has undergone a coordinated technology modernization to align its native execution engine and managed API with current language and runtime capabilities.
-
-Rather than treating the migration as an isolated framework upgrade, the modernization covers the complete engineering lifecycle: source configuration, compilation, interoperability, testing, containerization, CI/CD, security analysis, telemetry, and local development orchestration.
-
-### Native Engine: C++23
-
-The native processing engine has been migrated from C++17 to C++23.
-
-Key changes include:
-
-* Updated CMake configuration and C++ language-standard requirements.
-* Modernized native build orchestration scripts.
-* Aligned local and Docker-based compiler environments.
-* Updated native unit*test and quality-validation workflows.
-* Improved consistency across macOS, Linux, and Windows build targets.
-
-### Managed Backend: .NET 11
-
-The managed gateway and associated test projects have been upgraded to .NET 11.
-
-Key changes include:
-
-* Updated the API target framework and project references.
-* Aligned managed test projects with the new runtime.
-* Maintained the native C-style ABI integration and dynamic library-loading model.
-* Updated build, restore, and test automation.
-* Reviewed frontend-to-backend API integration for compatibility.
-
-### CI/CD and Infrastructure Modernization
-
-The migration extends across the automated delivery pipeline.
-
-* GitHub Actions workflows updated for C++23 and .NET 11.
-* Native engine compilation and quality checks modernized.
-* Managed API build and integration-test pipelines updated.
-* Docker build arguments, SDK images, and runtime images aligned with the new framework.
-* Production release and container distribution workflows updated.
-* Security analysis and telemetry verification workflows modernized.
-* Cache maintenance and full-stack orchestration scripts aligned with the updated build environment.
-
-### Developer Experience
-
-The project also improves local engineering workflows through workspace bootstrap scripts, native and managed service orchestration, frontend execution automation, and documentation for build and backend scripts.
-
-The result is a consistent technology baseline across development, automated validation, container packaging, and deployment.
 
 ---
 
@@ -157,17 +110,17 @@ Rather than optimizing specifically for simple case conversion, the project focu
 
 This project is built to safely expose high-performance C++ logic to a managed .NET web stack. We focus on a clear separation between native processing, API orchestration, and frontend delivery to keep the native code fast and the web layer stable.
 
-* The Engine (C++23): This is our performance core. It uses Strategy and Factory patterns so we can add new processing logic without touching the core engine.
+* The Engine (C++17): This is our performance core. It uses Strategy and Factory patterns so we can add new processing logic without touching the core engine.
 
 * The Bridge (C-style ABI): Since .NET cannot communicate directly with C++ classes, we built a custom wrapper. It defines a clear memory contract (who allocates, who frees) to prevent memory leaks across the native-managed boundary.
 
-* The Gateway (.NET 11): Our REST API orchestration layer. We use Dynamic P/Invoke to load the native engine at runtime, making the service platform-agnostic and easy to deploy across operating systems. The managed layer also utilizes the Singleton pattern for shared runtime services such as native library loaders, configuration providers, and telemetry orchestration to ensure centralized lifecycle management and reduced allocation overhead under high concurrency.
+* The Gateway (.NET 8): Our REST API orchestration layer. We use Dynamic P/Invoke to load the native engine at runtime, making the service platform-agnostic and easy to deploy across operating systems. The managed layer also utilizes the Singleton pattern for shared runtime services such as native library loaders, configuration providers, and telemetry orchestration to ensure centralized lifecycle management and reduced allocation overhead under high concurrency.
 
 * The Frontend (React/TS): A type-safe UI built on Vite. We prioritized sub-second reload times to keep the frontend development loop as fast as the backend.
 
 * The Pipeline (Docker): A multi-stage orchestration pipeline supporting immutable deployments. We build the binary once and promote the same artifact from Development to Production, ensuring environmental consistency and deployment reproducibility.
 
-![alt text](Assets/Arch_V1.3.png)
+![alt text](Assets/Arch_V1.2.png)
 
 ---
 
@@ -210,7 +163,7 @@ graph TD
         C --> D3[Windows Cross Build<br/>MinGW + Docker]
 
         %% Managed + Frontend
-        C --> E1[.NET 11 Gateway Build]
+        C --> E1[.NET 8 Gateway Build]
         C --> E2[React/TS Frontend Build]
 
         %% Validation
@@ -253,7 +206,7 @@ graph TD
         K --> L4[Backend Replica 4]
 
         %% Native Engine
-        L1 --> M[Native C++23 Engine]
+        L1 --> M[Native C++17 Engine]
         L2 --> M
         L3 --> M
         L4 --> M
@@ -275,8 +228,6 @@ graph TD
         P --> Q[GitHub Cache Lifecycle Management]
     end
 ```
-
-[↑ Back to Top](#high-performance-string-processing-a-polyglot-architecture)
 
 **[Read the Full Deployment & Infrastructure Guide→](Docs/deployment/deployment.md)**
 
@@ -321,11 +272,11 @@ The system architecture is divided into distinct functional layers, each optimiz
 
 The native engine serves as the high-performance execution core of the platform, encapsulating the string transformation and spell-check processing logic.
 
-* **Implementation:** Developed in C++23 using the Strategy and Factory patterns to support modular algorithm selection and extensibility.
+* **Implementation:** Developed in C++17 using the Strategy and Factory patterns to support modular algorithm selection and extensibility.
 * **Build System:** Managed through CMake to generate platform-specific shared libraries:
-  * Windows → `ProcessStringDLL.dll`
-  * macOS → `ProcessStringDLL.dylib`
-  * Linux → `ProcessStringDLL.so`
+  * Windows → `libProcessStringDLL.dll`
+  * macOS → `libProcessStringDLL.dylib`
+  * Linux → `libProcessStringDLL.so`
 
 #### Native Build Orchestration
 
@@ -367,7 +318,7 @@ To maintain deterministic behavior and enforce environmental uniformity across p
 
 ### 2. Managed Gateway: .NET REST API
 
-The .NET 11 API layer functions as the managed orchestration boundary between the native C++ execution engine and external client applications.
+The .NET 8 API layer functions as the managed orchestration boundary between the native C++ execution engine and external client applications.
 
 * **Interoperability:** Utilizes Dynamic P/Invoke with custom marshalling logic to invoke exported native functions through a stable C-style ABI interface.
 * **API Surface:** Exposes standardized RESTful endpoints (e.g., `/api/WordCase/convert`) designed for secure, high-concurrency request processing.
@@ -396,7 +347,7 @@ In a high-throughput REST environment, thread safety is critical. The integratio
 
 * Thread-Safe Marshalling: All data crossing the managed/unmanaged ABI boundary is deep-copied before processing. This guarantees that memory owned by one execution context cannot be mutated by another concurrent request.
 
-* Singleton-Orchestrated Runtime Services (.NET 11): The managed gateway uses Singleton-scoped infrastructure services for shared orchestration concerns such as telemetry pipelines, configuration management, native library loading, and lifecycle coordination. This minimizes runtime allocation overhead while preserving thread-safe access patterns within the ASP.NET Core hosting model.
+* Singleton-Orchestrated Runtime Services (.NET 8): The managed gateway uses Singleton-scoped infrastructure services for shared orchestration concerns such as telemetry pipelines, configuration management, native library loading, and lifecycle coordination. This minimizes runtime allocation overhead while preserving thread-safe access patterns within the ASP.NET Core hosting model.
 
 * Concurrency Isolation: Each request maintains an isolated execution path from HTTP ingress to native processing and response serialization. No shared mutation occurs between concurrent requests, enabling predictable scaling behavior under sustained load.
 
@@ -430,7 +381,7 @@ The system applies multiple architectural and behavioral design patterns to main
 
 #### Resource Ownership & Memory Management
 
-* RAII (Resource Acquisition Is Initialization): Applied throughout the C++23 engine to guarantee deterministic cleanup of unmanaged resources through scoped object lifetimes and automatic destructor execution.
+* RAII (Resource Acquisition Is Initialization): Applied throughout the C++17 engine to guarantee deterministic cleanup of unmanaged resources through scoped object lifetimes and automatic destructor execution.
 
 * Rule of Five / Move Semantics: The native engine implements ownership-aware resource management through the Rule of Five. Classes such as `ConversionResult`, which manage dynamically allocated buffers, explicitly define copy constructors, move constructors, copy assignment operators, move assignment operators, and destructors to maintain deterministic ownership semantics. Deep-copy operations ensure safe duplication of unmanaged memory when ownership must be shared, while move operations transfer buffer ownership without additional allocations or memory copies. This reduces heap overhead during high-frequency processing, prevents double-free conditions, and guarantees predictable resource lifecycles across the native-to-managed interoperability boundary.
 
@@ -444,11 +395,11 @@ The system applies multiple architectural and behavioral design patterns to main
 
 * Replica Isolation Architecture: Service replicas operate independently behind the load balancer, preventing localized failures from propagating across the wider system.
 
-* Singleton Pattern (.NET 11): Shared infrastructure services such as telemetry providers, configuration loaders, native library managers, and orchestration services are registered as Singleton instances within the ASP.NET Core dependency injection container to ensure centralized lifecycle control and reduced allocation overhead.
+* Singleton Pattern (.NET 8): Shared infrastructure services such as telemetry providers, configuration loaders, native library managers, and orchestration services are registered as Singleton instances within the ASP.NET Core dependency injection container to ensure centralized lifecycle control and reduced allocation overhead.
 
 ### 3. Defensive Interop Design
 
-The interoperability layer between .NET 11 and the native C++23 engine is engineered as a defensive execution boundary designed to preserve managed runtime stability under all failure scenarios. The native boundary validates inputs, translates recoverable native errors into structured responses, and defines explicit memory ownership. Because native execution occurs in-process, unrecoverable native faults can still terminate the managed host. Stronger fault isolation would require an out-of-process execution boundary.
+The interoperability layer between .NET 8 and the native C++17 engine is engineered as a defensive execution boundary designed to preserve managed runtime stability under all failure scenarios. The architecture prevents unmanaged faults from propagating into the ASP.NET Core process through strict validation, deterministic error handling, and controlled memory ownership.
 
 * The Sentinel Pattern: Instead of returning null pointers or allowing unhandled SEH exceptions to cross the ABI boundary, the native engine returns deterministic sentinel responses (e.g., ERROR_BUFFER_OVERFLOW_LIMIT_5MB). The .NET layer performs controlled validation against these responses and maps them into managed exceptions such as ArgumentException, SecurityException, or standardized HTTP error responses.
 
@@ -470,7 +421,7 @@ The platform integrates OpenTelemetry (OTLP) to provide end-to-end distributed t
 
 * Native Error Correlation: Allocation failures, strategy initialization faults, sentinel-triggered exceptions, and interop validation failures are emitted as correlated telemetry events, allowing precise root-cause analysis within Jaeger.
 
-* OpenTelemetry Integration (.NET 11): The managed gateway uses OpenTelemetry instrumentation for request tracing, execution timing, service correlation, and runtime diagnostics while exporting telemetry through OTLP-compatible collectors.
+* OpenTelemetry Integration (.NET 8): The managed gateway uses OpenTelemetry instrumentation for request tracing, execution timing, service correlation, and runtime diagnostics while exporting telemetry through OTLP-compatible collectors.
 
 * Centralized Observability Pipeline: Telemetry data is aggregated through the OTLP collector and visualized in Jaeger, enabling real-time inspection of request flow, latency distribution, service dependencies, and failure propagation.
 
@@ -497,7 +448,7 @@ Following library resolution, the managed-to-native transition occurs via the na
 
 The execution model is explicitly tuned for Apple Silicon, with optimization strategies focused on maximizing Performance Core utilization, minimizing scheduler contention, and preserving deterministic memory behavior under sustained high-concurrency workloads.
 
-* **P-Core Saturation:** MaxDegreeOfParallelism is intentionally capped at 4, aligning execution with the Apple M2’s four high-performance cores. The runtime currently limits configured parallelism to four workers for predictable resource usage on the development machine. This does not guarantee execution exclusively on Apple Silicon Performance Cores; processor scheduling and core affinity remain operating-system concerns.
+* **P-Core Saturation:** MaxDegreeOfParallelism is intentionally capped at 4, aligning execution with the Apple M2’s four high-performance cores. This ensures compute-intensive C++ string transformations maintain maximum IPC (Instructions Per Cycle) without being migrated to lower-frequency Efficiency Cores.
 
 * Controlled Parallelism Model: Even when deployed inside high-core-count environments such as Intel Xeon or AMD EPYC servers, the runtime currently preserves the fixed parallelism ceiling of four execution threads. This maintains predictable scheduling behavior and avoids uncontrolled thread amplification, though adaptive scaling remains a planned future enhancement.
 
@@ -527,15 +478,15 @@ The platform is engineered around a fail-safe execution model designed to preser
 
 ### 7. Native-to-Managed Memory Ownership Model
 
-To maintain a near zero-leak execution profile under sustained high concurrency, the platform implements a tiered memory ownership architecture that defines explicit allocation, transfer, and disposal responsibilities across the managed/unmanaged boundary. This model enables deterministic cleanup semantics while preserving the performance advantages of native C++23 move operations.
+To maintain a near zero-leak execution profile under sustained high concurrency, the platform implements a tiered memory ownership architecture that defines explicit allocation, transfer, and disposal responsibilities across the managed/unmanaged boundary. This model enables deterministic cleanup semantics while preserving the performance advantages of native C++17 move operations.
 
 #### Tier 1: Native RAII & Rule of Five (Internal Resource Sovereignty)
 
-The native C++23 engine governs its internal memory lifecycle using RAII principles and explicit Rule of Five implementations. This ensures unmanaged resources remain deterministic, exception-safe, and ownership-aware before crossing the ABI boundary.
+The native C++17 engine governs its internal memory lifecycle using RAII principles and explicit Rule of Five implementations. This ensures unmanaged resources remain deterministic, exception-safe, and ownership-aware before crossing the ABI boundary.
 
 * Invariant Protection: Explicit move/copy constructors and assignment operators prevent double-free conditions, dangling pointers, and invalid ownership transfer during high-frequency strategy execution.
 
-* Move-Semantic Optimization: Large string buffers are transferred using C++23 move semantics to eliminate unnecessary heap duplication and reduce allocation overhead under parallel workloads.
+* Move-Semantic Optimization: Large string buffers are transferred using C++17 move semantics to eliminate unnecessary heap duplication and reduce allocation overhead under parallel workloads.
 
 * Scoped Resource Lifetime: Internal buffers, conversion strategies, and execution resources are automatically reclaimed through deterministic destructor execution tied to object scope.
 
@@ -549,7 +500,7 @@ The interoperability layer exposes a stable extern "C" ABI to bridge managed .NE
 
 * Cross-Platform ABI Consistency: The exported interface maintains deterministic binary compatibility across Clang (macOS), GCC (Linux), and MinGW (Windows) toolchains.
 
-#### Tier 3: Managed Runtime Orchestration (.NET 11)
+#### Tier 3: Managed Runtime Orchestration (.NET 8)
 
 The ASP.NET Core gateway assumes responsibility for marshaling, lifecycle management, and deterministic release of unmanaged buffers after native execution completes.
 
@@ -725,13 +676,13 @@ Rather than treating native compilation as an isolated build step, the platform 
 
 ## Quick Start
 
-### Prerequisites
+Prerequisites
 
 Before running the platform locally, ensure the following dependencies are available:
 
 * Docker & Docker Compose
 * Apple Silicon (M1/M2/M3 Recommended) or ARM64/x64 Linux/Windows environments
-* .NET 11 SDK (optional for local development)
+* .NET 8 SDK (optional for local development)
 * CMake and Clang/GCC toolchains (required for native builds outside Docker)
 
 ```Bash
@@ -745,42 +696,28 @@ docker ps
 
 ### Authentication & API Contract
 
-The API implements JWT-based authentication using username/password credentials. The authentication service validates user credentials and issues a signed JSON Web Token (JWT), which clients must provide when accessing protected endpoints.
-
-#### Authentication Architecture
-
-* **Credential-Based Authentication:** Clients authenticate using a username and password through the dedicated login endpoint.
-* **JWT Issuance:** The authentication service generates a signed JWT following successful credential validation.
-* **Bearer Token Authorization:** Protected API endpoints require the issued JWT in the HTTP Authorization header.
-* **Token Validation:** The ASP.NET Core authentication middleware validates token signatures, issuer, audience, and expiration.
-* **Swagger Integration:** Swagger UI supports HTTP Bearer authentication, allowing authenticated endpoint testing directly through the API documentation interface.
+The API is secured with JWT. Follow this two-step to process data:
 
 #### 1. Obtain Bearer Token
 
-Endpoint: `POST /api/Auth/login`
+Endpoint: POST /api/Auth/login
 
-```bash
+```Bash
 curl -X POST http://localhost:8080/api/Auth/login \
      -H "Content-Type: application/json" \
      -d '{"username": "admin", "password": "password"}'
 ```
 
-The authentication endpoint returns a JWT access token after successful credential validation.
-
 #### 2. Execute Conversion
 
-Endpoint: `POST /api/WordCase/convert`
+Endpoint: POST /api/WordCase/convert
 
-```bash
+```Bash
 curl -X POST http://localhost:8080/api/WordCase/convert \
      -H "Authorization: Bearer <YOUR_TOKEN>" \
      -H "Content-Type: application/json" \
      -d '{"Text": "hello m2", "Choice": 1}'
 ```
-
-The gateway validates the Bearer token before allowing the request to reach the managed-to-native processing pipeline.
-
-**Security Note:** JWT signing keys and user credentials must be supplied through secure configuration rather than committed to source control. Production deployments should also enforce HTTPS and restrict CORS to trusted origins.
 
 ### Run the Load-Balanced Cluster
 
@@ -788,7 +725,7 @@ To support high-concurrency workloads and horizontal scalability, the platform u
 
 * Dynamic Scaling: To support high-concurrency workloads and horizontal scalability, the platform uses NGINX as a Layer 7 reverse proxy and traffic distribution layer across multiple backend replicas.
 
-* Health-Aware Routing: NGINX routes traffic exclusively to healthy .NET 11 backend instances, enabling graceful failover behavior, rolling deployments, and zero-downtime service maintenance.
+* Health-Aware Routing: NGINX routes traffic exclusively to healthy .NET 8 backend instances, enabling graceful failover behavior, rolling deployments, and zero-downtime service maintenance.
 
 * Latency Smoothing: minimizes tail-latency spikes caused by concurrent garbage collection cycles and managed runtime contention under burst traffic.
 
@@ -804,7 +741,7 @@ To support high-concurrency workloads and horizontal scalability, the platform u
 
 | Milestone          | Date            | Description                                                                                                                 |
 |------------------- |-----------------|-----------------------------------------------------------------------------                                                |
-| Project Inception  | April 4, 2026   | Project start: Designing the C-style ABI and C++23 Strategy patterns.                                                       |
+| Project Inception  | April 4, 2026   | Project start: Designing the C-style ABI and C++17 Strategy patterns.                                                       |
 | v1.0.0 Release     | April 20, 2026  | The Foundation: Stable Polyglot Architecture. M2 P-Core optimization and 250k request validation.                           |
 | v2.0.0 Release     | April 23, 2026  | The "Millionaire" Milestone: Integrated NGINX Layer 7 Load Balancing and passed the 1M request endurance test.              |
 | v2.1.0 Release     | April 25, 2026  | Industrial Hardening: Full OpenTelemetry integration, CI/CD pipeline domain-standardization, and CodeQL security alignment. |

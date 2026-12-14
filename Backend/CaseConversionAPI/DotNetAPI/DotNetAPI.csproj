@@ -1,8 +1,7 @@
-﻿
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <TargetFramework>net11.0</TargetFramework>
+    <TargetFramework>net8.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>StringConversionAPI</RootNamespace>
@@ -10,41 +9,32 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Grpc.AspNetCore" Version="2.85.0" />
-    <PackageReference Include="Swashbuckle.AspNetCore" Version="11.0.1" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
+    <PackageReference Include="Grpc.AspNetCore" Version="2.80.0" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.1" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.18.0" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Windows native library -->
-    <None Include="../CppLib/build_dll/Release/libProcessStringDLL.dll"
-          CopyToOutputDirectory="Always"
-          Condition="'$(CI)' != 'true' AND '$(OS)' == 'Windows_NT'" />
+  <!-- Windows DLL -->
+  <None Include="../CppLib/build_dll/Release/libProcessStringDLL.dll" CopyToOutputDirectory="Always" Condition=" '$(CI)' != 'true' AND '$(OS)' == 'Windows_NT' " />
 
-    <!-- macOS native library -->
-    <None Include="../CppLib/build_dll/lib/libProcessStringDLL.dylib"
-          CopyToOutputDirectory="Always"
-          Condition="'$(CI)' != 'true' AND '$(OS)' == 'OSX'" />
+  <!-- macOS DLL -->
+  <None Include="../CppLib/build_dll/lib/libProcessStringDLL.dylib" CopyToOutputDirectory="Always" Condition=" '$(CI)' != 'true' AND  '$(OS)' == 'OSX' " />
 
-    <!-- Linux native library -->
-    <None Include="../CppLib/build_dll/lib/libProcessStringDLL.so"
-          CopyToOutputDirectory="Always"
-          Condition="'$(CI)' != 'true' AND '$(OS)' == 'Linux'" />
-  </ItemGroup>
+  <!-- Linux DLL -->
+  <None Include="../CppLib/build_dll/lib/libProcessStringDLL.so" CopyToOutputDirectory="Always" Condition=" '$(CI)' != 'true' AND '$(OS)' == 'Linux' " />
+</ItemGroup>
 
-  <ItemGroup>
-    <!-- OpenTelemetry -->
-    <PackageReference Include="OpenTelemetry" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
-    <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
-  </ItemGroup>
+<ItemGroup>
+  <PackageReference Include="OpenTelemetry" Version="1.15.3" />
+  <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.9.0" />
+  <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.15.3" />
+  <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.9.0" />
+  <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.9.0" />
+</ItemGroup>
 
-  <ItemGroup>
-    <!-- ASP.NET Core 11 authentication -->
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer"
-                      Version="11.0.1" />
-  </ItemGroup>
+<ItemGroup>
+  <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.0" />
+</ItemGroup>
 
 </Project>

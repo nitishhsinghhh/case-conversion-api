@@ -1,32 +1,71 @@
-
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure
-# SUBSYSTEM   : Managed API Runtime Layer (.NET 11)
-# COMPONENT   : orchestrate-service
-# VERSION     : 2.0
-#
-# DESCRIPTION : Orchestrates the complete lifecycle of the managed
-#               API gateway, including dependency restoration,
-#               compilation, native runtime synchronization,
-#               publication, and local execution.
-#
-# FEATURES    :
-#               * Automated dependency restoration
-#               * Release-mode compilation
-#               * Native library synchronization
-#               * Platform detection
-#               * Publish artifact generation
-#               * .NET 11 runtime validation
-#               * Local API hosting and execution
-#
+# SYSTEM      : CaseConversionAPI Infrastructure                     */
+# SUBSYSTEM   : Managed API Runtime Layer (.NET 8)                   */
+# COMPONENT   : run-dotnet                                           */
+# VERSION     : 1.8                                                  */
+#                                                                    */
+# DESCRIPTION : Orchestrates the complete lifecycle of the managed   */
+#               API gateway, including dependency restoration,       */
+#               compilation, native runtime synchronization,         */
+#               publication, and local execution.                    */
+#                                                                    */
+#               Ensures ABI compatibility between the native C++     */
+#               conversion engine and the .NET P/Invoke layer by     */
+#               automatically resolving and injecting platform-      */
+#               specific shared libraries into the runtime context.  */
+#                                                                    */
+# FEATURES    :                                                      */
+#               * Automated dependency restoration                   */
+#               * Release-mode compilation                           */
+#               * Native library discovery and synchronization       */
+#               * Dynamic platform detection                         */
+#               * Publish artifact generation                        */
+#               * Runtime environment preparation                    */
+#               * Local API hosting and execution                    */
+#                                                                    */
+# SIDE EFFECTS: Terminates active listeners on port 5000.            */
+#               Creates publish artifacts and synchronizes native    */
+#               runtime binaries into execution directories.         */
+#                                                                    */
+# LICENSE     : Apache License, Version 2.0                          */
+#               Licensed under the Apache License, Version 2.0.      */
+#               You may obtain a copy of the License at              */
+#               http://www.apache.org/licenses/LICENSE-2.0           */
+#                                                                    */
+# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
+# CONTACT     : me.singhnitish@yandex.com                            */
+#                                                                    */
+# REVISION HISTORY:                                                  */
+# ------------------------------------------------------------------ */
+# Ver  Date        Author           Description                      */
+# ---  ----------  --------------   -------------------------------- */
+# 1.0  2026-04-14  Nitish Singh     Initial .NET orchestration       */
+#                                   workflow.                        */
+# 1.1  2026-04-15  Nitish Singh     Added dynamic repository path    */
+#                                   resolution.                      */
+# 1.2  2026-04-16  Nitish Singh     Refactored execution flow and    */
+#                                   root context handling.           */
+# 1.3  2026-04-16  Nitish Singh     Added native library sync        */
+#                                   automation.                      */
+# 1.4  2026-04-16  Nitish Singh     Standardized native binary       */
+#                                   naming conventions.              */
+# 1.5  2026-04-16  Nitish Singh     Added port cleanup and runtime   */
+#                                   recovery logic.                  */
+# 1.6  2026-05-09  Nitish Singh     Added macOS dynamic linker       */
+#                                   environment support.             */
+# 1.7  2026-05-09  Nitish Singh     Standardized structured logging  */
+#                                   and cross-platform library sync. */
+# 1.8  2026-05-30  Nitish Singh     Enterprise header normalization, */
+#                                   infrastructure metadata, and     */
+#                                   lifecycle documentation.         */
 #*********************************************************************/
 
 set -euo pipefail
 
 #*********************************************************************/
-# Logging Utilities
+# Logging Utilities                                                  */
 #*********************************************************************/
 
 RED='\033[0;31m'
@@ -36,175 +75,104 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 timestamp() { date +"%Y-%m-%d %H:%M:%S"; }
-
-log_info() {
-    echo -e "${BLUE}[$(timestamp)] [INFO]${NC} $1"
-}
-
-log_warn() {
-    echo -e "${YELLOW}[$(timestamp)] [WARN]${NC} $1"
-}
-
-log_error() {
-    echo -e "${RED}[$(timestamp)] [ERROR]${NC} $1"
-}
-
-log_success() {
-    echo -e "${GREEN}[$(timestamp)] [SUCCESS]${NC} $1"
-}
+log_info() { echo -e "${BLUE}[$(timestamp)] [INFO]${NC} $1"; }
+log_warn() { echo -e "${YELLOW}[$(timestamp)] [WARN]${NC} $1"; }
+log_error() { echo -e "${RED}[$(timestamp)] [ERROR]${NC} $1"; }
+log_success() { echo -e "${GREEN}[$(timestamp)] [SUCCESS]${NC} $1"; }
 
 #*********************************************************************/
-# 1. Runtime Validation
-#*********************************************************************/
-
-log_info "Validating .NET 11 runtime..."
-
-if ! dotnet --list-runtimes | grep -q "Microsoft.AspNetCore.App 11\."; then
-    log_error ".NET 11 ASP.NET Core runtime is not installed."
-    exit 1
-fi
-
-if ! dotnet --list-runtimes | grep -q "Microsoft.NETCore.App 11\."; then
-    log_error ".NET 11 runtime is not installed."
-    exit 1
-fi
-
-log_success ".NET 11 runtime detected."
-
-#*********************************************************************/
-# 2. Port Cleanup
+# 1. Port Cleanup                                                    */
 #*********************************************************************/
 
 log_info "Clearing Port 5000..."
-
 lsof -ti:5000 | xargs kill -9 2>/dev/null || true
 
 #*********************************************************************/
-# 3. Path Synchronization
+# 2. Path Synchronization                                            */
 #*********************************************************************/
 
-SCRIPT_DIR="$(
-    cd "$(dirname "${BASH_SOURCE[0]}")" &&
-    pwd
-)"
-
+SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 cd "$SCRIPT_DIR/../DotNetAPI"
-
-PROJECT_DIR="$(pwd)"
-
-log_success "Context: Switched to $PROJECT_DIR"
+log_success "Context: Switched to $(pwd)"
 
 #*********************************************************************/
-# 4. .NET Lifecycle: Restore and Build
+# 3. .NET Lifecycle (Restore & Build)                                */
 #*********************************************************************/
 
 log_info "Restoring .NET dependencies..."
-
 dotnet restore
 
 log_info "Building project (Release)..."
-
 dotnet build -c Release --no-restore
 
 #*********************************************************************/
-# 5. Native Binary Synchronization
+# 4. Native Binary Synchronization                                   */
 #*********************************************************************/
 
 log_info "Syncing Native C++ Engine..."
-
-BIN_DIR="bin/Release/net11.0"
-
+BIN_DIR="bin/Release/net8.0"
 mkdir -p "$BIN_DIR"
 
 LIB_EXT="so"
 MATRIX_DIR="ubuntu-latest"
 
-case "$(uname -s)" in
-    Darwin*)
-        LIB_EXT="dylib"
-        MATRIX_DIR="macos-latest"
-        ;;
-    MINGW*|MSYS*|CYGWIN*)
-        LIB_EXT="dll"
-        MATRIX_DIR="windows-latest"
-        ;;
-    Linux*)
-        LIB_EXT="so"
-        MATRIX_DIR="ubuntu-latest"
-        ;;
-    *)
-        log_error "Unsupported operating system: $(uname -s)"
-        exit 1
-        ;;
-esac
+if [[ "$(uname)" == "Darwin" ]]; then
+    LIB_EXT="dylib"
+    MATRIX_DIR="macos"
+elif [[ "$(uname)" == *"MINGW"* || "$(uname)" == *"MSYS"* ]]; then
+    LIB_EXT="dll"
+    MATRIX_DIR="windows"
+fi
 
 POSSIBLE_PATHS=(
-    "../CppLib/build/${MATRIX_DIR}/libProcessStringDLL.${LIB_EXT}"
-    "../CppLib/build/libProcessStringDLL.${LIB_EXT}"
-    "../CppLib/build/lib/libProcessStringDLL.${LIB_EXT}"
+    "../CppLib/build/${MATRIX_DIR}/libProcessStringDLL.$LIB_EXT"
+    "../CppLib/build/libProcessStringDLL.$LIB_EXT"
+    "../CppLib/build/lib/libProcessStringDLL.$LIB_EXT"
 )
 
 SRC_LIB=""
-
 for path in "${POSSIBLE_PATHS[@]}"; do
-    if [[ -f "$path" ]]; then
-        SRC_LIB="$path"
-        break
-    fi
+    if [ -f "$path" ]; then SRC_LIB="$path"; break; fi
 done
 
-if [[ -z "$SRC_LIB" ]]; then
-    log_error "Native library not found: libProcessStringDLL.${LIB_EXT}"
-    log_error "Expected platform build directory: ${MATRIX_DIR}"
+if [ -z "$SRC_LIB" ]; then
+    log_error "Native library not found ($LIB_EXT). Ensure C++ Core is built."
     exit 1
 fi
 
-ABS_BIN_DIR="${PROJECT_DIR}/${BIN_DIR}"
+ABS_BIN_DIR="$(pwd)/$BIN_DIR"
 
-cp "$SRC_LIB" "$ABS_BIN_DIR/libProcessStringDLL.${LIB_EXT}"
-cp "$SRC_LIB" "$ABS_BIN_DIR/ProcessStringDLL.${LIB_EXT}"
+# Copy library to ensure P/Invoke finds it in the execution context
+cp "$SRC_LIB" "$ABS_BIN_DIR/libProcessStringDLL.$LIB_EXT"
+cp "$SRC_LIB" "$ABS_BIN_DIR/ProcessStringDLL.$LIB_EXT"
 
-# Export native library search paths.
-
+# Export library path for native resolution (macOS/Linux)
 export DYLD_LIBRARY_PATH="$ABS_BIN_DIR:${DYLD_LIBRARY_PATH:-}"
 export LD_LIBRARY_PATH="$ABS_BIN_DIR:${LD_LIBRARY_PATH:-}"
 
-log_success "Native library synchronized."
-
-file "$ABS_BIN_DIR/libProcessStringDLL.${LIB_EXT}"
+log_success "Native library synced and paths exported."
+file "$ABS_BIN_DIR/libProcessStringDLL.$LIB_EXT"
 
 #*********************************************************************/
-# 6. Publish API Artifacts
+# 5. Publish & Execution                                             */
 #*********************************************************************/
 
 log_info "Publishing API artifacts..."
-
 PUBLISH_DIR="../../../publish"
+dotnet publish -c Release -o "$PUBLISH_DIR" --no-build
 
-mkdir -p "$PUBLISH_DIR"
+# Ensure native binaries are in the publish folder
+cp "$ABS_BIN_DIR/"*.$LIB_EXT "$PUBLISH_DIR/"
 
-dotnet publish \
-    -c Release \
-    -o "$PUBLISH_DIR" \
-    --no-build
-
-cp "$ABS_BIN_DIR/"*."$LIB_EXT" "$PUBLISH_DIR/"
-
-log_success "API artifacts published to: $(cd "$PUBLISH_DIR" && pwd)"
-
-#*********************************************************************/
-# 7. Runtime Execution
-#*********************************************************************/
-
+log_info "===== API is LIVE. Press Ctrl+C to stop ====="
 export ASPNETCORE_ENVIRONMENT=Development
 
-log_info "Starting .NET 11 API..."
+# Run without re-building to preserve the synced native library context
+dotnet run -c Release --no-build
 
-# Run the compiled application.
-# The API is not considered live until its process starts.
+#*********************************************************************/
+# 6. Workspace Restoration                                           */
+#*********************************************************************/
 
-dotnet run \
-    -c Release \
-    --no-build \
-    --no-launch-profile
-
+cd "$SCRIPT_DIR/../../.."
+log_info "Restored to project root: $(pwd)"

@@ -1,19 +1,33 @@
-
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure
-# SUBSYSTEM   : Telemetry E2E Integration & Verification
-# COMPONENT   : telemetry-verification-pipeline
-# VERSION     : 2.0
-#
-# DESCRIPTION : Builds the C++23 engine, builds and launches the
-#               .NET 11 API, and verifies trace ingestion in Jaeger.
-#
-# REQUIREMENTS:
-#               .NET SDK 11.0.x
-#               C++23-compatible compiler
-#               CMake
-#               Jaeger OTLP gRPC collector
-#
+# SYSTEM      : CaseConversionAPI Infrastructure                     */
+# SUBSYSTEM   : Telemetry E2E Integration & Verification             */
+# COMPONENT   : telemetry-verification-pipeline                      */
+# VERSION     : 1.3                                                  */
+#                                                                    */
+# DESCRIPTION : Orchestrates a full-stack smoke test by building the */
+#               C++ engine, running the .NET API, and verifying      */
+#               trace ingestion into a live Jaeger instance.         */
+#                                                                    */
+# SIDE EFFECTS: Validates cross-language Span propagation. Requires  */
+#               Jaeger sidecar with OTLP enabled. Flushes buffers    */
+#               via SIGTERM for accurate trace indexing.             */
+#                                                                    */
+# LICENSE     : Apache License, Version 2.0                          */
+#               Licensed under the Apache License, Version 2.0.      */
+#               You may obtain a copy of the License at              */
+#               http://www.apache.org/licenses/LICENSE-2.0           */
+#                                                                    */
+# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
+# CONTACT     : me.singhnitish@yandex.com                            */
+#                                                                    */
+# REVISION HISTORY:                                                  */
+# ------------------------------------------------------------------ */
+# Ver  Date        Author           Description                      */
+# ---  ----------  --------------   -------------------------------- */
+# 1.0  2026-04-18  Nitish Singh     Initial E2E Telemetry CI         */
+# 1.1  2026-04-24  Nitish Singh     Standardized Header & Paths      */
+# 1.2  2026-05-12  Nitish Singh     Refactored Header & Log Logic    */
+# 1.3  2026-05-24  Nitish Singh     Standardized to PascalCase Backend*/
 #*********************************************************************/
 
 name: "Telemetry E2E Verification"
@@ -21,374 +35,119 @@ name: "Telemetry E2E Verification"
 on:
   push:
     branches: [ main ]
-
   pull_request:
     branches: [ main ]
-
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: telemetry-e2e-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   telemetry-test:
     name: "Build, Instrument, and Verify"
     runs-on: ubuntu-latest
-    timeout-minutes: 20
 
     services:
       jaeger:
         image: jaegertracing/all-in-one:latest
         env:
-          COLLECTOR_OTLP_ENABLED: "true"
+          COLLECTOR_OTLP_ENABLED: true
         ports:
           - 16686:16686
           - 4317:4317
 
-    env:
-      CPP_ROOT: Backend/CaseConversionAPI/CppLib
-      API_ROOT: Backend/CaseConversionAPI/DotNetAPI
-      DOTNET_TFM: net11.0
-      CXX_STANDARD: 23
-      API_URL: http://localhost:5050
-      JAEGER_URL: http://localhost:16686
-
     steps:
-      # ------------------------------------------------------------
-      # Checkout
-      # ------------------------------------------------------------
-
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       # ------------------------------------------------------------
-      # Workflow Initialization
+      # Resource Initialization
       # ------------------------------------------------------------
-
+        
       - name: Initialize Workflow Logs
-        shell: bash
         run: |
-          set -euo pipefail
-
           TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"TELEMETRY_E2E_START\"}"
 
-          echo "{\"timestamp\":\"${TIMESTAMP}\",\"event\":\"TELEMETRY_E2E_START\"}"
-          echo "C++ standard: C++${CXX_STANDARD}"
-          echo ".NET target framework: ${DOTNET_TFM}"
-
-      # ------------------------------------------------------------
-      # .NET 11 SDK
-      # ------------------------------------------------------------
-
-      - name: Setup .NET 11 SDK
+      - name: Setup .NET 8.0 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 11.0.x
-
-      - name: Verify .NET SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          dotnet --info
-          dotnet --list-sdks
-
-          dotnet --version | grep -E '^11\.'
+          dotnet-version: 8.0
 
       # ------------------------------------------------------------
-      # Native C++23 Engine
+      # Native Layer Build (C++17 Engine)
       # ------------------------------------------------------------
 
-      - name: Install Native Build Dependencies
-        shell: bash
+      - name: Compile C++ Conversion Engine
         run: |
-          set -euo pipefail
-
-          sudo apt-get update
-
-          sudo apt-get install -y \
-            build-essential \
-            cmake \
-            ninja-build \
-            jq \
-            curl
-
-          cmake --version
-          ninja --version
-          c++ --version
-
-      - name: Configure C++23 Engine
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          test -f "${CPP_ROOT}/CMakeLists.txt"
-
-          cmake \
-            -S "${CPP_ROOT}" \
-            -B "${CPP_ROOT}/build" \
-            -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_STANDARD=23 \
-            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
-            -DCMAKE_CXX_EXTENSIONS=OFF \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-
-      - name: Compile C++23 Conversion Engine
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cmake \
-            --build "${CPP_ROOT}/build" \
-            --parallel 2
-
-          echo "Native build completed."
-
-          test -s "${CPP_ROOT}/build/compile_commands.json"
-
-          jq -e 'type == "array" and length > 0' \
-            "${CPP_ROOT}/build/compile_commands.json"
-
-          test -f "${CPP_ROOT}/build/ProcessStringDLL.so"
-
-          echo "Native shared library verified."
+          cmake -S Backend/CaseConversionAPI/CppLib -B Backend/CaseConversionAPI/CppLib/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build Backend/CaseConversionAPI/CppLib/build --parallel
 
       # ------------------------------------------------------------
-      # Jaeger Readiness
+      # Managed Layer & Sidecar Orchestration
       # ------------------------------------------------------------
 
-      - name: Wait for Jaeger
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "Waiting for Jaeger query service..."
-
-          timeout 90s bash -c '
-            until curl -fsS http://localhost:16686/ >/dev/null; do
-              sleep 2
-            done
-          '
-
-          echo "Jaeger query service is responding."
-
-      # ------------------------------------------------------------
-      # .NET 11 API Build and Bootstrap
-      # ------------------------------------------------------------
-
-      - name: Build .NET 11 API
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          PROJECT="${API_ROOT}/DotNetAPI.csproj"
-
-          test -f "${PROJECT}"
-
-          dotnet build "${PROJECT}" \
-            --configuration Release \
-            --framework "${DOTNET_TFM}"
-
-          API_OUTPUT="${API_ROOT}/bin/Release/${DOTNET_TFM}"
-
-          test -f "${API_OUTPUT}/DotNetAPI.dll"
-
-          echo "API build completed."
-
-      - name: Synchronize Native Library
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          NATIVE_LIBRARY="${CPP_ROOT}/build/ProcessStringDLL.so"
-          API_OUTPUT="${API_ROOT}/bin/Release/${DOTNET_TFM}"
-
-          test -f "${NATIVE_LIBRARY}"
-          test -d "${API_OUTPUT}"
-
-          # Native library beside the API working directory.
-          cp "${NATIVE_LIBRARY}" "${API_ROOT}/"
-
-          # Native library beside the managed application.
-          cp "${NATIVE_LIBRARY}" "${API_OUTPUT}/"
-
-          ls -lh "${API_ROOT}/ProcessStringDLL.so"
-          ls -lh "${API_OUTPUT}/ProcessStringDLL.so"
-
-      - name: Start .NET 11 API
-        shell: bash
+      - name: Bootstrap .NET API
         env:
           OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
-          OTEL_EXPORTER_OTLP_PROTOCOL: grpc
-          ASPNETCORE_URLS: http://localhost:5050
+          ASPNETCORE_URLS: http://localhost:5050 
           ASPNETCORE_ENVIRONMENT: Development
-          LD_LIBRARY_PATH: ${{ github.workspace }}/Backend/CaseConversionAPI/CppLib/build:${{ github.workspace }}/Backend/CaseConversionAPI/DotNetAPI
+          LD_LIBRARY_PATH: .:${{ github.workspace }}/Backend/CaseConversionAPI/CppLib/build
         run: |
-          set -euo pipefail
-
-          cd "${API_ROOT}"
-
-          API_OUTPUT="bin/Release/${DOTNET_TFM}"
-
-          dotnet "${API_OUTPUT}/DotNetAPI.dll" \
-            > api.log 2>&1 &
-
-          API_PID=$!
-
-          echo "${API_PID}" > "${RUNNER_TEMP}/telemetry-api.pid"
-
-          echo "Started API with PID ${API_PID}."
-
-          echo "Waiting for API readiness..."
-
-          if ! timeout 90s bash -c '
-            until curl -fsS \
-              -X POST http://localhost:5050/api/WordCase/convert \
-              -H "Content-Type: application/json" \
-              -d "{\"text\":\"CI-READINESS-PROBE\",\"choice\":1}" \
-              >/dev/null; do
-                sleep 2
-            done
-          '; then
-            echo "FATAL: API startup timeout."
-            cat api.log
-            exit 1
-          fi
-
-          echo "API is ready."
+          cd Backend/CaseConversionAPI/DotNetAPI
+          dotnet build -c Release
+          
+          # Synchronize Native Binary with API Runtime
+          cp ../CppLib/build/libProcessStringDLL.so .
+          cp ../CppLib/build/libProcessStringDLL.so ./bin/Release/net8.0/
+          
+          # Background Execution for Trace Capture
+          dotnet ./bin/Release/net8.0/DotNetAPI.dll > api.log 2>&1 & 
+          
+          echo "Waiting for API Readiness at :5050..."
+          timeout 60s bash -c 'until curl -sf http://localhost:5050/api/WordCase/convert \
+            -X POST -H "Content-Type: application/json" \
+            -d "{\"text\":\"CI-PROBE\", \"choice\":1}"; do 
+              sleep 2; 
+            done' || (echo "FATAL: API Startup Timeout" && cat api.log && exit 1)
 
       # ------------------------------------------------------------
-      # Traffic Injection
+      # Traffic Injection & Span Generation
       # ------------------------------------------------------------
 
-      - name: Trigger Distributed Traces
-        shell: bash
+      - name: Trigger Distributed Trace
         run: |
-          set -euo pipefail
-
-          for i in 1 2 3; do
-            echo "Sending telemetry probe ${i}..."
-
-            RESPONSE_FILE="${RUNNER_TEMP}/probe-${i}.json"
-
-            HTTP_STATUS=$(curl -sS \
-              -o "${RESPONSE_FILE}" \
-              -w "%{http_code}" \
-              -X POST "${API_URL}/api/WordCase/convert" \
-              -H "Content-Type: application/json" \
-              -d "{\"text\":\"E2E-PROBE-${i}\",\"choice\":1}")
-
-            echo "HTTP status: ${HTTP_STATUS}"
-
-            if [[ ! "${HTTP_STATUS}" =~ ^2[0-9][0-9]$ ]]; then
-              echo "FATAL: API probe ${i} failed."
-              cat "${RESPONSE_FILE}"
-              exit 1
-            fi
-
+          for i in {1..3}; do
+            curl -v -X POST http://localhost:5050/api/WordCase/convert \
+            -H "Content-Type: application/json" \
+            -d '{"text": "E2E-PROBE-'$i'", "choice": 1}'
             sleep 1
           done
 
       # ------------------------------------------------------------
-      # Flush Telemetry and Verify Jaeger Ingestion
+      # Telemetry Governance & Verification
       # ------------------------------------------------------------
-
-      - name: Flush API Telemetry
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          PID_FILE="${RUNNER_TEMP}/telemetry-api.pid"
-
-          if [[ -f "${PID_FILE}" ]]; then
-            API_PID=$(cat "${PID_FILE}")
-
-            echo "Sending SIGTERM to API PID ${API_PID}."
-
-            kill -TERM "${API_PID}" || true
-
-            # Allow the process to flush telemetry and exit.
-            for i in {1..20}; do
-              if ! kill -0 "${API_PID}" 2>/dev/null; then
-                break
-              fi
-
-              sleep 1
-            done
-          fi
-
-          echo "API shutdown wait completed."
 
       - name: Verify Span Ingestion in Jaeger
-        shell: bash
         run: |
-          set -euo pipefail
-
-          echo "Checking Jaeger trace ingestion..."
-
-          TRACE_RESPONSE="${RUNNER_TEMP}/jaeger-traces.json"
+          echo "{\"event\": \"TELEMETRY_FLUSH\", \"action\": \"SIGTERM\"}"
+          pkill -15 dotnet
+          sleep 7 # Buffer for Jaeger indexing
 
           for i in {1..12}; do
-            if curl -fsS \
-              --get \
-              --data-urlencode "service=CaseConversion-Gateway" \
-              "${JAEGER_URL}/api/traces" \
-              -o "${TRACE_RESPONSE}"; then
-
-              if grep -Fq "Native-C++-Process" "${TRACE_RESPONSE}"; then
-                echo "{\"event\":\"TRACE_VALIDATION_SUCCESS\",\"provider\":\"Jaeger\"}"
-                exit 0
-              fi
+            RESPONSE=$(curl -s "http://localhost:16686/api/traces?service=CaseConversion-Gateway")
+            
+            if [[ "$RESPONSE" == *"Native-C++-Process"* ]]; then
+              echo "{\"event\": \"TRACE_VALIDATION_SUCCESS\", \"provider\": \"Jaeger\"}"
+              exit 0
             fi
-
-            echo "Attempt ${i}: Expected native span not indexed yet."
+            
+            echo "Attempt $i: Trace not indexed. Retrying..."
             sleep 5
           done
-
-          echo "{\"event\":\"TRACE_VALIDATION_TIMEOUT\"}"
-
-          echo "Jaeger response:"
-          if [[ -f "${TRACE_RESPONSE}" ]]; then
-            jq . "${TRACE_RESPONSE}" || cat "${TRACE_RESPONSE}"
-          fi
-
-          echo "API log:"
-          cat "${API_ROOT}/api.log" || true
-
+          
+          echo "{\"event\": \"TRACE_VALIDATION_TIMEOUT\"}"
+          cat Backend/CaseConversionAPI/DotNetAPI/api.log
           exit 1
-
-      # ------------------------------------------------------------
-      # Cleanup
-      # ------------------------------------------------------------
-
-      - name: Cleanup API Process
-        if: always()
-        shell: bash
-        run: |
-          PID_FILE="${RUNNER_TEMP}/telemetry-api.pid"
-
-          if [[ -f "${PID_FILE}" ]]; then
-            API_PID=$(cat "${PID_FILE}")
-
-            if kill -0 "${API_PID}" 2>/dev/null; then
-              echo "Stopping remaining API process ${API_PID}."
-              kill -TERM "${API_PID}" || true
-            fi
-          fi
-
-      # ------------------------------------------------------------
-      # Final Status
-      # ------------------------------------------------------------
 
       - name: Finalize Status
         if: always()
-        shell: bash
         run: |
           TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-
-          echo "{\"timestamp\":\"${TIMESTAMP}\",\"event\":\"TELEMETRY_E2E_COMPLETE\",\"status\":\"${{ job.status }}\"}"
+          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"TELEMETRY_E2E_COMPLETE\", \"status\": \"${{ job.status }}\"}"

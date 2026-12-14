@@ -1,211 +1,54 @@
-
 # -----------------------------------------------------------------------------
-# CaseConversionAPI - Multi-Stage Docker Build
-#
-# Backend:
-#   .NET 11
-#   C++23
-#
-# Architecture:
-#   1. Build native C++ shared library.
-#   2. Publish managed .NET API.
-#   3. Inject native library into managed publish directory.
-#   4. Run using the matching ASP.NET runtime.
-#
+# Microsoft Azure Container Registry / .NET Microservices Template
+# Project:      Hardware-Aware Case Conversion Engine
+# Component:    Polyglot Build Orchestration (C++17 + .NET 8.0)
+# Documentation: https://github.com/nitishhsinghhh/case-conversion-api
 # -----------------------------------------------------------------------------
-
-# ============================================================================
-# BUILD CONFIGURATION
-# ============================================================================
-
-ARG DOTNET_VERSION=11.0
-
-# ============================================================================
-# STAGE 1: BUILD
-# ============================================================================
-
-FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS build
-
-ARG DOTNET_VERSION
-ARG DOTNET_TFM=net11.0
-ARG CXX_STANDARD=23
-
-ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-    DOTNET_NOLOGO=1 \
-    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
-
+# VERSION HISTORY
+# Version | Date       | Author       | Description
+# --------|------------|--------------|----------------------------------------
+# 1.0.0   | 2026-04-21 | Nitish Singh | Initial Release. Polyglot O11y integrated.
+# 1.0.1   | 2026-04-22 | Nitish Singh | Fixed CMake source paths for Docker context.
+# 1.0.2   | 2026-04-22 | Nitish Singh | Unified Monorepo Context Paths for Docker Build.
 # -----------------------------------------------------------------------------
-# 1. Install Native Build Dependencies
+# ARCHITECTURAL STRATEGY:
+# * Multi-Stage Isolation: Segregates build-time dependencies (CMake) from runtime.
+# * ABI Integrity: Compiles native shared objects (.so) within target SDK.
+# * Artifact Promotion: Manual injection of native binaries into .NET publish root.
 # -----------------------------------------------------------------------------
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        build-essential \
-        cmake \
-        ninja-build \
-        binutils \
-        file \
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    cmake \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 
-# -----------------------------------------------------------------------------
-# 2. Copy Repository
-# -----------------------------------------------------------------------------
-
+# Copy the entire repo context
 COPY . .
 
-# -----------------------------------------------------------------------------
-# 3. Validate .NET SDK
-# -----------------------------------------------------------------------------
-
-RUN echo "========== .NET SDK ==========" \
-    && dotnet --info \
-    && dotnet --list-sdks
-
-# -----------------------------------------------------------------------------
-# 4. Clean Previous Native Build
-# -----------------------------------------------------------------------------
-
+# 1. Clean cache
 RUN rm -rf Backend/CaseConversionAPI/CppLib/build
 
-# -----------------------------------------------------------------------------
-# 5. Configure Native C++ Engine
-# -----------------------------------------------------------------------------
+# 2. Build Native C++ Engine
+# Path matches the monorepo structure: Backend -> CaseConversionAPI -> CppLib
+RUN cmake -S Backend/CaseConversionAPI/CppLib \
+          -B Backend/CaseConversionAPI/CppLib/build \
+          -DCMAKE_BUILD_TYPE=Release
 
-RUN cmake \
-    -S Backend/CaseConversionAPI/CppLib \
-    -B Backend/CaseConversionAPI/CppLib/build \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_CXX_STANDARD=${CXX_STANDARD} \
-    -DCMAKE_CXX_STANDARD_REQUIRED=ON
+RUN cmake --build Backend/CaseConversionAPI/CppLib/build --parallel $(nproc)
 
-# -----------------------------------------------------------------------------
-# 6. Build Native Shared Library
-# -----------------------------------------------------------------------------
+# 3. Publish Managed .NET API
+RUN dotnet publish Backend/CaseConversionAPI/DotNetAPI -c Release -o /app/publish
 
-RUN cmake \
-    --build Backend/CaseConversionAPI/CppLib/build \
-    --config Release \
-    --parallel "$(nproc)"
+# 4. ABI Bridge
+RUN cp Backend/CaseConversionAPI/CppLib/build/libProcessStringDLL.so /app/publish/
 
-# -----------------------------------------------------------------------------
-# 7. Verify Native Shared Library
-# -----------------------------------------------------------------------------
-
-RUN set -eux; \
-    BUILD_DIR="/src/Backend/CaseConversionAPI/CppLib/build"; \
-    echo "========== Native Build Artifacts =========="; \
-    find "${BUILD_DIR}" -maxdepth 4 \
-        \( -name '*.so' -o -name '*.so.*' \) -print; \
-    NATIVE_LIBRARY="$(find -L "${BUILD_DIR}" -type f \
-        \( \
-            -name 'libProcessStringDLL.so' \
-            -o -name 'ProcessStringDLL.so' \
-            -o -name 'libProcessStringDLL.so.*' \
-            -o -name 'ProcessStringDLL.so.*' \
-        \) -print -quit)"; \
-    if [ -z "${NATIVE_LIBRARY}" ]; then \
-        echo "ERROR: ProcessStringDLL shared library not found."; \
-        exit 1; \
-    fi; \
-    echo "Native library: ${NATIVE_LIBRARY}"; \
-    file "${NATIVE_LIBRARY}"; \
-    nm -D --defined-only "${NATIVE_LIBRARY}" \
-        | grep -E 'processStringDLL|freeString'
-
-# -----------------------------------------------------------------------------
-# 8. Publish Managed .NET API
-# -----------------------------------------------------------------------------
-
-RUN set -eux; \
-    echo "========== .NET Publish =========="; \
-    echo "SDK version: ${DOTNET_VERSION}"; \
-    echo "Target framework: ${DOTNET_TFM}"; \
-    dotnet publish \
-        Backend/CaseConversionAPI/DotNetAPI \
-        --configuration Release \
-        --framework "${DOTNET_TFM}" \
-        --output /app/publish
-
-# -----------------------------------------------------------------------------
-# 9. Inject Native ABI Bridge
-# -----------------------------------------------------------------------------
-
-RUN set -eux; \
-    BUILD_DIR="/src/Backend/CaseConversionAPI/CppLib/build"; \
-    DESTINATION="/app/publish/libProcessStringDLL.so"; \
-    NATIVE_LIBRARY="$(find -L "${BUILD_DIR}" -type f \
-        \( \
-            -name 'libProcessStringDLL.so' \
-            -o -name 'ProcessStringDLL.so' \
-            -o -name 'libProcessStringDLL.so.*' \
-            -o -name 'ProcessStringDLL.so.*' \
-        \) -print -quit)"; \
-    if [ -z "${NATIVE_LIBRARY}" ]; then \
-        echo "ERROR: Native library unavailable for ABI injection."; \
-        exit 1; \
-    fi; \
-    install -m 755 "${NATIVE_LIBRARY}" "${DESTINATION}"; \
-    echo "========== Injected Native Library =========="; \
-    ls -lah "${DESTINATION}"; \
-    file "${DESTINATION}"; \
-    ldd "${DESTINATION}"
-
-# -----------------------------------------------------------------------------
-# 10. Verify Published Application
-# -----------------------------------------------------------------------------
-
-RUN set -eux; \
-    test -f /app/publish/DotNetAPI.dll; \
-    test -f /app/publish/libProcessStringDLL.so; \
-    echo "========== Publish Artifacts =========="; \
-    ls -lah /app/publish
-
-# ============================================================================
-# STAGE 2: RUNTIME
-# ============================================================================
-
-FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS runtime
-
-ENV ASPNETCORE_URLS=http://+:8080 \
-    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
-    DOTNET_NOLOGO=1
-
+# --- STAGE 2: RUNTIME ---
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
-
-# -----------------------------------------------------------------------------
-# 11. Install Native Runtime Dependencies
-# -----------------------------------------------------------------------------
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        libstdc++6 \
-        libgcc-s1 \
-    && rm -rf /var/lib/apt/lists/*
-
-# -----------------------------------------------------------------------------
-# 12. Copy Published Application and Native Library
-# -----------------------------------------------------------------------------
-
-COPY --from=build /app/publish/ .
-
-# -----------------------------------------------------------------------------
-# 13. Configure Native Library Permissions
-# -----------------------------------------------------------------------------
-
-RUN chmod 755 /app/libProcessStringDLL.so \
-    && test -f /app/DotNetAPI.dll \
-    && test -f /app/libProcessStringDLL.so
-
-# -----------------------------------------------------------------------------
-# 14. Runtime Configuration
-# -----------------------------------------------------------------------------
-
+COPY --from=build /app/publish .
 EXPOSE 8080
-
-# -----------------------------------------------------------------------------
-# 15. Start API
-# -----------------------------------------------------------------------------
-
 ENTRYPOINT ["dotnet", "DotNetAPI.dll"]

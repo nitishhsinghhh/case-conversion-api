@@ -1,19 +1,35 @@
-
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure
-# SUBSYSTEM   : Production Release (Apple Silicon ARM64)
-# COMPONENT   : production-release-workflow
-# VERSION     : 3.4.0
-#
-# DESCRIPTION : Builds, validates, packages, and publishes the
-#               Apple Silicon ARM64 native engine and .NET API.
-#
-#               Generates versioned GitHub Release assets and
-#               SHA-256 integrity checksums.
-#
-# SIDE EFFECTS: Creates an official GitHub Release.
-#
-# LICENSE     : Apache License, Version 2.0
+# SYSTEM      : CaseConversionAPI Infrastructure                     */
+# SUBSYSTEM   : Production Release (ARM64 Optimized)                 */
+# COMPONENT   : production-release-workflow                          */
+# VERSION     : 3.3.0                                                */
+#                                                                    */
+# DESCRIPTION : Packages high-performance binaries and metadata      */
+#               for official GitHub Releases. Targets Apple Silicon  */
+#               M2 Performance Cores via native ARM64 build flags.   */
+#                                                                    */
+# SIDE EFFECTS: Generates tagged GitHub Releases. Bundles native     */
+#               .dylib with .NET 8 managed artifacts.                */
+#                                                                    */
+# LICENSE     : Apache License, Version 2.0                          */
+#               Licensed under the Apache License, Version 2.0.      */
+#               You may obtain a copy of the License at              */
+#               http://www.apache.org/licenses/LICENSE-2.0           */
+#                                                                    */
+# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
+# CONTACT     : me.singhnitish@yandex.com                            */
+#                                                                    */
+# REVISION HISTORY:                                                  */
+# ------------------------------------------------------------------ */
+# Ver    Date        Author           Description                    */
+# ---    ----------  --------------   ------------------------------ */
+# 1.0    2026-04-14  Nitish Singh     Initial Release Workflow       */
+# 2.0.0  2026-04-24  Nitish Singh     M2 ARM64 Prod Milestone        */
+# 2.2.0  2026-04-30  Nitish Singh     RAII & Memory Sovereignty      */
+# 3.0.0  2026-05-06  Nitish Singh     1.5M Millionaire Milestone     */
+# 3.1.0  2026-05-12  Nitish Singh     Refactored Header & Log Logic  */
+# 3.2.0  2026-05-26  Nitish Singh     Added Spellcheck Interop Fixes */
+# 3.3.0  2026-06-10  Nitish Singh     GHCR Container Publishing      */
 #*********************************************************************/
 
 name: "Production Release"
@@ -23,410 +39,120 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: read
-
-concurrency:
-  group: production-release-${{ github.ref }}
-  cancel-in-progress: false
-
-env:
-  CPP_ROOT: Backend/CaseConversionAPI/CppLib
-  API_PROJECT: Backend/CaseConversionAPI/DotNetAPI/DotNetAPI.csproj
-  BUILD_DIR: build
-  PUBLISH_DIR: publish
-  BUILD_CONFIGURATION: Release
-  DOTNET_VERSION: 10.0.x
-
 jobs:
-
-  #====================================================================
-  # Production build and release
-  #====================================================================
-
   build-and-release:
-
-    name: Apple Silicon ARM64 Production Release
-
+    name: "Build Assets & Create Release"
     runs-on: macos-latest
-
-    timeout-minutes: 45
-
     permissions:
       contents: write
-
+      packages: write
+    
     steps:
-
-      #---------------------------------------------------------------
-      # 1. Checkout
-      #---------------------------------------------------------------
-
-      - name: Checkout Repository
+      - name: "Checkout Code"
         uses: actions/checkout@v4
 
-      #---------------------------------------------------------------
-      # 2. Validate release tag
-      #---------------------------------------------------------------
-
-      - name: Validate Release Tag
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          TAG="${GITHUB_REF_NAME}"
-
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid semantic version tag: $TAG"
-            exit 1
-          fi
-
-          echo "Release version: $TAG"
-
-          echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
-
-      #---------------------------------------------------------------
-      # 3. Initialize structured logging
-      #---------------------------------------------------------------
-
+      # ------------------------------------------------------------
+      # Resource Initialization & Hardware Context
+      # ------------------------------------------------------------
+        
       - name: Initialize Workflow Logs
-        shell: bash
         run: |
-          set -euo pipefail
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"PROD_BUILD_INIT\", \"target\": \"ARM64_M2\"}"
 
-          jq -nc \
-            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
-            --arg version "$GITHUB_REF_NAME" \
-            --arg architecture "$(uname -m)" \
-            '{
-              timestamp: $timestamp,
-              event: "PRODUCTION_BUILD_INIT",
-              version: $version,
-              architecture: $architecture,
-              status: "STARTED"
-            }'
+      # ------------------------------------------------------------
+      # Native Layer: C++17 Engine (Apple Silicon Optimization)
+      # ------------------------------------------------------------
 
-      #---------------------------------------------------------------
-      # 4. Verify ARM64 runner
-      #---------------------------------------------------------------
-
-      - name: Verify Apple Silicon Environment
-        shell: bash
+      - name: "Build Native Engine"
         run: |
-          set -euo pipefail
+          cmake -S Backend/CaseConversionAPI/CppLib -B build \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build build --config Release --parallel
 
-          ARCH="$(uname -m)"
+      # ------------------------------------------------------------
+      # Managed Layer: .NET 8 API & ABI Synchronization
+      # ------------------------------------------------------------
 
-          if [ "$ARCH" != "arm64" ]; then
-            echo "::error::Expected ARM64 runner, found $ARCH"
-            exit 1
-          fi
-
-          echo "Architecture: $ARCH"
-          sw_vers
-          xcodebuild -version
-          clang --version
-          cmake --version
-
-      #---------------------------------------------------------------
-      # 5. Install native dependencies
-      #---------------------------------------------------------------
-
-      - name: Install Native Dependencies
-        shell: bash
+      - name: "Publish API"
         run: |
-          set -euo pipefail
-
-          brew install cmake ninja jq
-
-      #---------------------------------------------------------------
-      # 6. Install .NET SDK
-      #---------------------------------------------------------------
-
-      - name: Setup .NET SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Verify .NET SDK
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          dotnet --info
-
-      #---------------------------------------------------------------
-      # 7. Validate project files
-      #---------------------------------------------------------------
-
-      - name: Validate Release Inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          REQUIRED_FILES=(
-            "$CPP_ROOT/CMakeLists.txt"
-            "$API_PROJECT"
-            "README.md"
-          )
-
-          for FILE in "${REQUIRED_FILES[@]}"; do
-            if [ ! -f "$FILE" ]; then
-              echo "::error::Required release file missing: $FILE"
-              exit 1
-            fi
-          done
-
-      #---------------------------------------------------------------
-      # 8. Configure native ARM64 engine
-      #---------------------------------------------------------------
-
-      - name: Configure Native Engine
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cmake \
-            -S "$CPP_ROOT" \
-            -B "$CPP_ROOT/$BUILD_DIR" \
-            -G Ninja \
-            -DCMAKE_BUILD_TYPE="$BUILD_CONFIGURATION" \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_CXX_STANDARD=23 \
-            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
-            -DCMAKE_CXX_EXTENSIONS=OFF \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-
-      #---------------------------------------------------------------
-      # 9. Build native engine
-      #---------------------------------------------------------------
-
-      - name: Build Native Engine
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cmake \
-            --build "$CPP_ROOT/$BUILD_DIR" \
-            --config "$BUILD_CONFIGURATION" \
-            --parallel 3
-
-      #---------------------------------------------------------------
-      # 10. Locate and validate native library
-      #---------------------------------------------------------------
-
-      - name: Validate Native ARM64 Library
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p "$PUBLISH_DIR"
-
-          DYLIB_PATH="$(
-            find "$CPP_ROOT/$BUILD_DIR" \
-              -type f \
-              -name 'libProcessStringDLL*.dylib' \
-              -print \
-              | head -n 1
-          )"
-
+          dotnet publish Backend/CaseConversionAPI/DotNetAPI/DotNetAPI.csproj \
+                 -c Release -o ./publish
+          
+          DYLIB_PATH=$(find build -name "libProcessStringDLL.dylib" | head -n 1)
+          
           if [ -z "$DYLIB_PATH" ]; then
-            echo "::error::Native dylib not found."
-            find "$CPP_ROOT/$BUILD_DIR" -type f
+            echo "{\"event\": \"ABI_SYNC_FAILURE\", \"reason\": \"dylib_not_found\"}"
             exit 1
           fi
+          
+          cp "$DYLIB_PATH" ./publish/
+          echo "{\"event\": \"ABI_SYNC_SUCCESS\", \"lib\": \"libProcessStringDLL.dylib\"}"
 
-          echo "Native library: $DYLIB_PATH"
+       # ------------------------------------------------------------
+      # Packaging & Distribution
+      # ------------------------------------------------------------
 
-          ARCHS="$(lipo -archs "$DYLIB_PATH")"
-
-          echo "Native architectures: $ARCHS"
-
-          if ! echo "$ARCHS" | grep -qw arm64; then
-            echo "::error::Native library does not contain ARM64."
-            exit 1
-          fi
-
-          cp "$DYLIB_PATH" "$PUBLISH_DIR/libProcessStringDLL.dylib"
-
-          echo "Native ARM64 library validated."
-
-      #---------------------------------------------------------------
-      # 11. Publish managed API
-      #---------------------------------------------------------------
-
-      - name: Publish .NET API
-        shell: bash
+      - name: "Package Assets"
         run: |
-          set -euo pipefail
-
-          dotnet restore "$API_PROJECT"
-
-          dotnet publish "$API_PROJECT" \
-            --configuration "$BUILD_CONFIGURATION" \
-            --runtime osx-arm64 \
-            --self-contained false \
-            --output "$PUBLISH_DIR"
-
-      #---------------------------------------------------------------
-      # 12. Validate managed and native artifacts
-      #---------------------------------------------------------------
-
-      - name: Validate Release Artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ ! -f "$PUBLISH_DIR/DotNetAPI.dll" ]; then
-            echo "::error::Expected DotNetAPI.dll not found."
-            find "$PUBLISH_DIR" -maxdepth 2 -type f
-            exit 1
-          fi
-
-          if [ ! -f "$PUBLISH_DIR/libProcessStringDLL.dylib" ]; then
-            echo "::error::Native library missing from publish directory."
-            exit 1
-          fi
-
-          lipo -archs "$PUBLISH_DIR/libProcessStringDLL.dylib"
-
-          echo "Release artifact validation passed."
-
-      #---------------------------------------------------------------
-      # 13. Package release assets
-      #---------------------------------------------------------------
-
-      - name: Package Release Assets
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          VERSION="$GITHUB_REF_NAME"
-
-          zip -r \
-            "WordCaseEngine-${VERSION}-macOS-ARM64.zip" \
-            "$PUBLISH_DIR"
-
-          METADATA_FILES=()
-
-          if [ -f "README.md" ]; then
-            METADATA_FILES+=("README.md")
-          fi
-
+          zip -rj WordCaseEngine-ARM64.zip ./publish
+          
           if [ -d "Backend/CaseConversionAPI/Database" ]; then
-            METADATA_FILES+=("Backend/CaseConversionAPI/Database")
+            zip -r SourceCode-Metadata.zip Backend/CaseConversionAPI/Database README.md
+          else
+            zip -r SourceCode-Metadata.zip README.md
           fi
 
-          if [ "${#METADATA_FILES[@]}" -eq 0 ]; then
-            echo "::error::No metadata files available."
-            exit 1
-          fi
-
-          zip -r \
-            "SourceCode-Metadata-${VERSION}.zip" \
-            "${METADATA_FILES[@]}"
-
-      #---------------------------------------------------------------
-      # 14. Generate SHA-256 checksums
-      #---------------------------------------------------------------
-
-      - name: Generate SHA256 Checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          shasum -a 256 \
-            "WordCaseEngine-${GITHUB_REF_NAME}-macOS-ARM64.zip" \
-            "SourceCode-Metadata-${GITHUB_REF_NAME}.zip" \
-            > SHA256SUMS.txt
-
-          cat SHA256SUMS.txt
-
-      #---------------------------------------------------------------
-      # 15. Upload release artifacts
-      #---------------------------------------------------------------
-
-      - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v4
+      - name: "Release to GitHub"
+        uses: softprops/action-gh-release@v1
         with:
-          name: production-release-${{ github.ref_name }}
-          path: |
-            WordCaseEngine-${{ github.ref_name }}-macOS-ARM64.zip
-            SourceCode-Metadata-${{ github.ref_name }}.zip
-            SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 30
-
-      #---------------------------------------------------------------
-      # 16. Publish GitHub Release
-      #---------------------------------------------------------------
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: "Word Case Conversion Engine ${{ github.ref_name }}"
           files: |
-            WordCaseEngine-${{ github.ref_name }}-macOS-ARM64.zip
-            SourceCode-Metadata-${{ github.ref_name }}.zip
-            SHA256SUMS.txt
+            WordCaseEngine-ARM64.zip
+            SourceCode-Metadata.zip
           body: |
-            ## Word Case Conversion Engine ${{ github.ref_name }}
+            ## Word Case Conversion Engine v4.0.0
 
-            ### Release Overview
+            This release extends the platform's deployment and distribution capabilities through automated container publishing, improved release orchestration, and enhanced cross-platform delivery workflows.
 
-            Apple Silicon ARM64 production build of the Word Case Conversion Engine.
+            ### Core Additions: GitHub Container Registry Publishing
 
-            ### Native Engine
+            * **Automated Container Publishing:** Integrated GitHub Container Registry (GHCR) distribution directly into the CI/CD pipeline for immutable container delivery.
+            * **Versioned Image Distribution:** Container images are automatically published using semantic version tags and rolling `latest` references.
+            * **Release Traceability:** Established alignment between Git tags, GitHub Releases, container images, and deployment artifacts.
+            * **Cross-Platform Artifact Synchronization:** Improved coordination between native C++ binaries and managed .NET runtime packaging workflows.
+            * **CI/CD Hardening:** Enhanced build reliability, artifact lifecycle management, and deployment reproducibility through standardized release automation.
 
-            - C++23 native engine.
-            - Apple Silicon ARM64 architecture.
-            - Native dynamic library: `libProcessStringDLL.dylib`.
-            - Architecture validation performed during release.
+            ### Container Distribution
 
-            ### Managed API
+            ```bash
+            docker pull ghcr.io/nitishhsinghhh/case-conversion-api:v4.0.0
+            ```
 
-            - .NET managed API published for `osx-arm64`.
-            - Native library bundled alongside managed artifacts.
-            - Framework-dependent deployment.
+            Or use the rolling release:
 
-            ### Release Assets
+            ```bash
+            docker pull ghcr.io/nitishhsinghhh/case-conversion-api:latest
+            ```
 
-            - `WordCaseEngine-${{ github.ref_name }}-macOS-ARM64.zip`
-            - `SourceCode-Metadata-${{ github.ref_name }}.zip`
-            - `SHA256SUMS.txt`
+            ### Installation
 
-            ### Integrity Verification
-
-            Use SHA-256 checksums to verify downloaded release assets.
+            1. Extract `WordCaseEngine-ARM64.zip`.
+            2. Native binaries are pre-linked and bundled with the managed runtime.
+            3. No external C++ runtime installation is required.
+            4. For containerized deployments, pull the corresponding GHCR image and run using Docker.
 
             ### Engineering Focus
 
-            Native performance, explicit architecture targeting,
-            managed/native interoperability, and reproducible
-            release validation.
+            This release emphasizes deployment portability, container-based distribution, release automation, and operational consistency while preserving the platform's native-performance architecture and deterministic interoperability model.
 
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      #---------------------------------------------------------------
-      # 17. Finalize release
-      #---------------------------------------------------------------
-
-      - name: Finalize Release Status
+      - name: Finalize Status
         if: always()
-        shell: bash
-        env:
-          JOB_STATUS: ${{ job.status }}
         run: |
-          jq -nc \
-            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
-            --arg version "$GITHUB_REF_NAME" \
-            --arg status "$JOB_STATUS" \
-            '{
-              timestamp: $timestamp,
-              event: "PRODUCTION_RELEASE_COMPLETE",
-              version: $version,
-              status: $status
-            }'
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"RELEASE_COMPLETE\", \"status\": \"${{ job.status }}\"}"

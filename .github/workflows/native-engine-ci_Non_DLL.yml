@@ -1,355 +1,142 @@
-
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure
-# SUBSYSTEM    : Cross-Platform Native C++ Engine
-# COMPONENT   : cross-platform-native-validation
-# VERSION     : 2.0
-#
-# DESCRIPTION : Orchestrates cross-platform C++23 builds and tests.
-#               Validates native engine compilation and test execution
-#               across Ubuntu, Windows, and macOS.
-#
-# SIDE EFFECTS: Generates platform-specific build directories and
-#               uploads native test reports.
-#
-# LICENSE     : Apache License, Version 2.0
+# SYSTEM      : CaseConversionAPI Infrastructure                     */
+# SUBSYSTEM   : Cross-Platform Native C++ Engine                     */
+# COMPONENT   : cross-platform-native-validation                     */
+# VERSION     : 1.4                                                  */
+#                                                                    */
+# DESCRIPTION : Orchestrates a multi-OS build and test matrix for    */
+#               the CaseConversionAPI C++17 core. Validates ABI      */
+#               stability across Ubuntu, Windows, and macOS.         */
+#                                                                    */
+# SIDE EFFECTS: Cleans build workspaces per platform. Injects        */
+#               specialized CMake configurations for standalone app  */
+#               verification.                                        */
+#                                                                    */
+# LICENSE     : Apache License, Version 2.0                          */
+#               Licensed under the Apache License, Version 2.0.      */
+#               You may obtain a copy of the License at              */
+#               http://www.apache.org/licenses/LICENSE-2.0           */
+#                                                                    */
+# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
+# CONTACT     : me.singhnitish@yandex.com                            */
+#                                                                    */
+# REVISION HISTORY:                                                  */
+# ------------------------------------------------------------------ */
+# Ver  Date        Author           Description                      */
+# ---  ----------  --------------   -------------------------------- */
+# 1.0  2026-04-15  Nitish Singh     Initial Setup & Monorepo Fix     */
+# 1.3  2026-04-24  Nitish Singh     Standardized Shell and Cleanup   */
+# 1.4  2026-05-12  Nitish Singh     Refactored Header & Log Logic    */
 #*********************************************************************/
 
-name: "C++ CI CaseConversionAPI - All Platforms"
+name: C++ CI CaseConversionAPI - All Platforms (Local App)
 
 on:
   push:
-    branches:
-      - main
-
+    branches: ["main"]
   pull_request:
-    branches:
-      - main
-
-  workflow_dispatch:
+    branches: ["main"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: read
-
-env:
-  CPP_ROOT: Backend/CaseConversionAPI/CppLib
-  BUILD_DIR: build
-  CXX_STANDARD: 23
-  BUILD_CONFIGURATION: Release
-
 jobs:
-
-  #====================================================================
-  # Cross-platform native build and test
-  #====================================================================
-
   build-and-test:
-
-    name: Native Engine - ${{ matrix.os }}
-
     strategy:
-      fail-fast: false
-
       matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
-
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-
     timeout-minutes: 60
 
+    env:
+      BUILD_DIR: Backend/CaseConversionAPI/CppLib/build
+      CPP_ROOT: Backend/CaseConversionAPI/CppLib
+
     steps:
-
-      #---------------------------------------------------------------
-      # 1. Checkout
-      #---------------------------------------------------------------
-
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      #---------------------------------------------------------------
-      # 2. Initialize structured logging
-      #---------------------------------------------------------------
-
+      # ------------------------------------------------------------
+      # Resource Initialization & Toolchain Setup
+      # ------------------------------------------------------------
       - name: Initialize Workflow Logs
         shell: bash
         run: |
-          set -euo pipefail
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"MATRIX_INIT\", \"os\": \"${{ matrix.os }}\"}"
 
-          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-
-          echo "{
-            \"timestamp\": \"$TIMESTAMP\",
-            \"event\": \"MATRIX_INIT\",
-            \"os\": \"${{ matrix.os }}\",
-            \"cpp_standard\": \"$CXX_STANDARD\",
-            \"status\": \"STARTED\"
-          }"
-
-      #---------------------------------------------------------------
-      # 3. Install CMake and Ninja
-      #---------------------------------------------------------------
-
-      - name: Install Build Tools - Linux
+      - name: Install compiler & CMake (Linux)
         if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake jq
 
-          sudo apt-get update
-
-          sudo apt-get install -y \
-            build-essential \
-            cmake \
-            ninja-build \
-            jq
-
-      - name: Install Build Tools - macOS
+      - name: Install CMake (macOS)
         if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
+        run: brew install cmake
 
-          brew install cmake ninja
-
-      - name: Install Build Tools - Windows
+      - name: Install CMake (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
+        run: choco install cmake ninja --installargs 'ADD_CMAKE_TO_PATH=System' --yes
 
-          choco install cmake ninja --yes --no-progress
-
-      
-      #---------------------------------------------------------------
-      # 4. Verify platform toolchain
-      #---------------------------------------------------------------
-
-      - name: Verify Toolchain - Linux and macOS
+      # ------------------------------------------------------------
+      # Workspace Cleanup & Config Injection
+      # ------------------------------------------------------------
+      - name: Clean build directory (Non-Windows)
         if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
+        run: rm -rf ${{ env.BUILD_DIR }}
 
-          echo "========== Platform =========="
-          uname -a
-
-          echo "========== CMake =========="
-          cmake --version
-
-          echo "========== Compiler =========="
-          c++ --version
-
-      - name: Verify Toolchain - Windows MSVC
+      - name: Clean build directory (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-
-          Write-Host "========== Platform =========="
-          Get-ComputerInfo | Select-Object WindowsProductName, OsArchitecture
-
-          Write-Host "========== CMake =========="
-          cmake --version
-
-          Write-Host "========== Locate Visual Studio =========="
-
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} `
-            "Microsoft Visual Studio\Installer\vswhere.exe"
-
-          if (-not (Test-Path $vswhere)) {
-            throw "Visual Studio Installer vswhere.exe not found."
+          if (Test-Path "$env:BUILD_DIR") {
+            Remove-Item -Recurse -Force "$env:BUILD_DIR"
           }
 
-          $vsPath = & $vswhere `
-            -latest `
-            -products '*' `
-            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-            -property installationPath
-
-          if (-not $vsPath) {
-            throw "Visual Studio C++ x64 build tools not found."
-          }
-
-          $vcvars64 = Join-Path $vsPath `
-            "VC\Auxiliary\Build\vcvars64.bat"
-
-          if (-not (Test-Path $vcvars64)) {
-            throw "MSVC vcvars64.bat not found: $vcvars64"
-          }
-
-          Write-Host "Visual Studio: $vsPath"
-          Write-Host "========== MSVC Compiler =========="
-
-          $command = 'call "' + $vcvars64 + '" && cl.exe'
-          & $env:ComSpec /c $command
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "MSVC compiler verification failed."
-          }
-
-      #---------------------------------------------------------------
-      # 5. Validate project structure
-      #---------------------------------------------------------------
-
-      - name: Validate Native Project
+      - name: Use local app CMakeLists
         shell: bash
         run: |
-          set -euo pipefail
+          cp ${{ env.CPP_ROOT }}/CMakeListsLocalApp.txt ${{ env.CPP_ROOT }}/CMakeLists.txt
+          echo "{\"event\": \"LAPP_CONFIG_INJECTION\", \"status\": \"COMPLETE\"}"
 
-          if [ ! -f "$CPP_ROOT/CMakeLists.txt" ]; then
-            echo "::error::Main CMakeLists.txt not found."
-            exit 1
-          fi
-
-          echo "Native project:"
-          echo "$CPP_ROOT"
-
-          echo "CMake configuration:"
-          sed -n '1,100p' "$CPP_ROOT/CMakeLists.txt"
-
-      #---------------------------------------------------------------
-      # 6. Configure native project
-      #---------------------------------------------------------------
-
-      - name: Configure - Linux and macOS
+      # ------------------------------------------------------------
+      # Build Orchestration (Release Config)
+      # ------------------------------------------------------------
+      - name: Configure (Non-Windows)
         if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euo pipefail
+        run: cmake -S ${{ env.CPP_ROOT }} -B ${{ env.BUILD_DIR }} -DCMAKE_BUILD_TYPE=Release
 
-          cmake \
-            -S "$CPP_ROOT" \
-            -B "$CPP_ROOT/$BUILD_DIR" \
-            -G Ninja \
-            -DCMAKE_BUILD_TYPE="$BUILD_CONFIGURATION" \
-            -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
-            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
-            -DCMAKE_CXX_EXTENSIONS=OFF \
-            -DBUILD_TESTING=ON \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-
-      
-      - name: Configure - Windows
+      - name: Configure (Windows)
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
+        run: cmake -S ${{ env.CPP_ROOT }} -B ${{ env.BUILD_DIR }} -G "Visual Studio 17 2022" -A x64
 
-          $cppRoot = $env:CPP_ROOT
-          $buildDir = Join-Path $cppRoot $env:BUILD_DIR
-          $cppStandard = [int]$env:CXX_STANDARD
+      - name: Build project
+        run: cmake --build ${{ env.BUILD_DIR }} --config Release --parallel
 
-          Write-Host "C++ Standard: $cppStandard"
-          Write-Host "Build Directory: $buildDir"
+      # ------------------------------------------------------------
+      # Native Test Execution (CTEST Matrix)
+      # ------------------------------------------------------------
+      - name: Run tests (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: ctest -V --output-on-failure --test-dir ${{ env.BUILD_DIR }}
 
-          if ($cppStandard -ne 23) {
-            throw "Expected C++23, received: $cppStandard"
-          }
+      - name: Run tests (Windows)
+        if: runner.os == 'Windows'
+        run: ctest -C Release -V --output-on-failure --test-dir ${{ env.BUILD_DIR }}
 
-          cmake `
-            -S "$cppRoot" `
-            -B "$buildDir" `
-            -A x64 `
-            "-DCMAKE_CXX_STANDARD=$cppStandard" `
-            -DCMAKE_CXX_STANDARD_REQUIRED=ON `
-            -DCMAKE_CXX_EXTENSIONS=OFF `
-            -DBUILD_TESTING=ON `
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-
-          if ($LASTEXITCODE -ne 0) {
-            throw "CMake configuration failed."
-          }
-
-
-      #---------------------------------------------------------------
-      # 7. Build native project
-      #---------------------------------------------------------------
-
-      - name: Build Native Engine
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          cmake \
-            --build "$CPP_ROOT/$BUILD_DIR" \
-            --config "$BUILD_CONFIGURATION" \
-            --parallel 4
-
-      #---------------------------------------------------------------
-      # 8. Verify registered tests
-      #---------------------------------------------------------------
-
-      - name: Verify CTest Registration
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          BUILD_PATH="$CPP_ROOT/$BUILD_DIR"
-
-          ctest \
-            --test-dir "$BUILD_PATH" \
-            -C "$BUILD_CONFIGURATION" \
-            --show-only
-
-      #---------------------------------------------------------------
-      # 9. Execute native tests
-      #---------------------------------------------------------------
-
-      - name: Run Native Tests
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          BUILD_PATH="$CPP_ROOT/$BUILD_DIR"
-
-          mkdir -p test-results
-
-          ctest \
-            --test-dir "$BUILD_PATH" \
-            -C "$BUILD_CONFIGURATION" \
-            --output-on-failure \
-            --verbose \
-            --output-junit "$GITHUB_WORKSPACE/test-results/native-tests.xml"
-
-      #---------------------------------------------------------------
-      # 10. Upload test reports
-      #---------------------------------------------------------------
-
-      - name: Upload Test Reports
+      # ------------------------------------------------------------
+      # Post-Execution Artifacts
+      # ------------------------------------------------------------
+      - name: Upload test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-test-reports-${{ matrix.os }}
-          path: |
-            test-results/
-            ${{ env.CPP_ROOT }}/${{ env.BUILD_DIR }}/Testing/Temporary/LastTest.log
-          if-no-files-found: warn
-          retention-days: 14
+          name: test-logs-${{ matrix.os }}
+          path: ${{ env.BUILD_DIR }}/Testing/Temporary/LastTest.log
 
-      #---------------------------------------------------------------
-      # 11. Finalize
-      #---------------------------------------------------------------
-
-      - name: Finalize Matrix Status
+      - name: Finalize Status
         if: always()
         shell: bash
-        env:
-          JOB_STATUS: ${{ job.status }}
         run: |
-          set -euo pipefail
-
-          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-
-          echo "{
-            \"timestamp\": \"$TIMESTAMP\",
-            \"event\": \"MATRIX_COMPLETE\",
-            \"os\": \"${{ matrix.os }}\",
-            \"status\": \"$JOB_STATUS\"
-          }"
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"MATRIX_COMPLETE\", \"status\": \"${{ job.status }}\"}"
