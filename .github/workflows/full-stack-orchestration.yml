@@ -73,10 +73,10 @@ jobs:
         include:
 
           - os: ubuntu-latest
-            native_library: libProcessStringDLL.so
+            native_library: ProcessStringDLL.so
 
           - os: macos-latest
-            native_library: libProcessStringDLL.dylib
+            native_library: ProcessStringDLL.dylib
 
           - os: windows-latest
             native_library: ProcessStringDLL.dll
@@ -254,13 +254,13 @@ jobs:
           case "${{ runner.os }}" in
 
             Linux)
-              PATTERN='libProcessStringDLL.so*'
-              TARGET='libProcessStringDLL.so'
+              PATTERN='ProcessStringDLL.so*'
+              TARGET='ProcessStringDLL.so'
               ;;
 
             macOS)
-              PATTERN='libProcessStringDLL*.dylib'
-              TARGET='libProcessStringDLL.dylib'
+              PATTERN='ProcessStringDLL*.dylib'
+              TARGET='ProcessStringDLL.dylib'
               ;;
 
             Windows)
@@ -464,7 +464,7 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f "publish/libProcessStringDLL.so" ]; then
+          if [ ! -f "publish/ProcessStringDLL.so" ]; then
             echo "::error::Linux native library missing."
             exit 1
           fi

@@ -65,11 +65,11 @@ jobs:
         include:
           - os: ubuntu-latest
             build_directory: ubuntu-latest
-            native_library: libProcessStringDLL.so
+            native_library: ProcessStringDLL.so
 
           - os: macos-latest
             build_directory: macos-latest
-            native_library: libProcessStringDLL.dylib
+            native_library: ProcessStringDLL.dylib
 
           - os: windows-latest
             build_directory: windows-latest
@@ -226,7 +226,7 @@ jobs:
           if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "Windows" ]]; then
             LIB_FILE="$(find "$SEARCH_DIR" \
               -type f \
-              -name 'libProcessStringDLL.dll' \
+              -name 'ProcessStringDLL.dll' \
               -print -quit)"
           fi
 
@@ -234,7 +234,7 @@ jobs:
           if [[ -z "$LIB_FILE" && "${{ runner.os }}" == "macOS" ]]; then
             LIB_FILE="$(find "$SEARCH_DIR" \
               \( -type f -o -type l \) \
-              -name 'libProcessStringDLL*.dylib' \
+              -name 'ProcessStringDLL*.dylib' \
               -print -quit)"
           fi
 
@@ -329,7 +329,7 @@ jobs:
           if (-not $nativeLibrary) {
             $nativeLibrary = Get-ChildItem `
               -Path $buildDirectory `
-              -Filter "libProcessStringDLL.dll" `
+              -Filter "ProcessStringDLL.dll" `
               -File `
               -Recurse |
               Select-Object -First 1

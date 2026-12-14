@@ -68,10 +68,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            native_library: libProcessStringDLL.so
+            native_library: ProcessStringDLL.so
 
           - os: macos-latest
-            native_library: libProcessStringDLL.dylib
+            native_library: ProcessStringDLL.dylib
 
           - os: windows-latest
             native_library: ProcessStringDLL.dll

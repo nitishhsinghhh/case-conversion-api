@@ -203,7 +203,7 @@ jobs:
           find "$BUILD_DIR" -maxdepth 4 -type f \
             \( -name 'app' \
             -o -name 'runTests' \
-            -o -name 'libProcessStringDLL.so*' \) \
+            -o -name 'ProcessStringDLL.so*' \) \
             -print
 
           echo "========== CMake Target Inspection Complete =========="
@@ -253,7 +253,7 @@ jobs:
           REQUIRED_BINARIES=(
             "$BUILD_DIR/app"
             "$BUILD_DIR/runTests"
-            "$BUILD_DIR/libProcessStringDLL.so"
+            "$BUILD_DIR/ProcessStringDLL.so"
           )
 
           for BINARY in "${REQUIRED_BINARIES[@]}"; do

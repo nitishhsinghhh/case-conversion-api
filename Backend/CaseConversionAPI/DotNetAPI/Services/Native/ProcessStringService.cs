@@ -112,8 +112,8 @@ namespace StringConversionAPI.Services
         public ProcessStringService()
         {
             string dllName = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "ProcessStringDLL.dll" :
-                             RuntimeInformation.IsOSPlatform(OSPlatform.Linux)   ? "libProcessStringDLL.so" :
-                             RuntimeInformation.IsOSPlatform(OSPlatform.OSX)     ? "libProcessStringDLL.dylib" :
+                             RuntimeInformation.IsOSPlatform(OSPlatform.Linux)   ? "ProcessStringDLL.so" :
+                             RuntimeInformation.IsOSPlatform(OSPlatform.OSX)     ? "ProcessStringDLL.dylib" :
                              throw new PlatformNotSupportedException("The executing operating system platform is not supported.");
 
             string fullPath = Path.Combine(AppContext.BaseDirectory, dllName);
