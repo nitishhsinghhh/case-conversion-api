@@ -262,7 +262,7 @@ jobs:
             LIB_FILE="$(
               find "$SEARCH_DIR" \
                 -type f \
-                \( -name 'libProcessStringDLL.dll' \
+                \( -name 'ProcessStringDLL.dll' \
                    -o -name 'ProcessStringDLL.dll' \) \
                 -print -quit
             )"
@@ -273,7 +273,7 @@ jobs:
             LIB_FILE="$(
               find "$SEARCH_DIR" \
                 \( -type f -o -type l \) \
-                -name 'libProcessStringDLL*.dylib' \
+                -name 'ProcessStringDLL*.dylib' \
                 -print -quit
             )"
           fi
@@ -703,7 +703,7 @@ jobs:
           LIB_FILE="$(
             find "$SEARCH_DIR" \
               \( -type f -o -type l \) \
-              -name 'libProcessStringDLL.so' \
+              -name 'ProcessStringDLL.so' \
               -print -quit
           )"
 
@@ -720,10 +720,10 @@ jobs:
             exit 1
           fi
 
-          cp -f "$LIB_FILE" "$DEST/libProcessStringDLL.so"
+          cp -f "$LIB_FILE" "$DEST/ProcessStringDLL.so"
 
           echo "Native library injected:"
-          ls -lah "$DEST/libProcessStringDLL.so"
+          ls -lah "$DEST/ProcessStringDLL.so"
 
       #---------------------------------------------------------------
       # 10. Verify native library architecture and dependencies
@@ -735,7 +735,7 @@ jobs:
           set -euo pipefail
 
           DEST="${DOTNET_TEST_DIR}/bin/${DOTNET_CONFIGURATION}/${DOTNET_FRAMEWORK}"
-          LIBRARY="$DEST/libProcessStringDLL.so"
+          LIBRARY="$DEST/ProcessStringDLL.so"
 
           if [[ ! -f "$LIBRARY" ]]; then
             echo "::error::Native library not found."
