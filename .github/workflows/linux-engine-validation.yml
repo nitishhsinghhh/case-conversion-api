@@ -1,148 +1,370 @@
+
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : Linux Native Application Execution                   */
-# COMPONENT   : linux-engine-validation                              */
-# VERSION     : 1.3                                                  */
-#                                                                    */
-# DESCRIPTION : Validates the end-to-end build and execution flow of */
-#               the C++ String Conversion Application on Linux.      */
-#               Ensures core native logic is stable via GoogleTest.  */
-#                                                                    */
-# SIDE EFFECTS: Swaps CMake configurations for LocalApp execution.   */
-#               Generates structured execution logs via JQ.          */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-14  Nitish Singh     Initial Linux App Workflow       */
-# 1.1  2026-04-15  Nitish Singh     Updated for /backend path        */
-# 1.2  2026-04-24  Nitish Singh     Standardized Header & Naming     */
-# 1.3  2026-05-12  Nitish Singh     Refactored Header & Log Logic    */
-#*********************************************************************/
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM    : Linux Native Application Execution
+# COMPONENT   : linux-engine-validation
+# VERSION     : 2.0
+#
+# DESCRIPTION : Validates the C++23 native String Conversion Engine.
+#               Builds the standalone application and native library,
+#               executes the application, and runs GoogleTest suites.
+#
+# SIDE EFFECTS: Generates build artifacts and structured test reports.
+#               Does not modify the repository CMake configuration.
+#
+# LICENSE     : Apache License, Version 2.0
+#*********************************************************************
 
 name: "Linux Engine Validation"
 
 on:
   push:
-    branches: ["main"]
-    paths: &shared_paths
+    branches:
+      - main
+    paths:
       - 'Backend/CaseConversionAPI/CppLib/**'
+      - 'Backend/CaseConversionAPI/Tests/CppTests/**'
       - '.github/workflows/linux-engine-validation.yml'
+
   pull_request:
-    branches: ["main"]
-    paths: *shared_paths
+    branches:
+      - main
+    paths:
+      - 'Backend/CaseConversionAPI/CppLib/**'
+      - 'Backend/CaseConversionAPI/Tests/CppTests/**'
+      - '.github/workflows/linux-engine-validation.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CPP_LIB_DIR: Backend/CaseConversionAPI/CppLib
+  BUILD_DIR: Backend/CaseConversionAPI/CppLib/build
+  BUILD_CONFIGURATION: Release
+  CXX_STANDARD: 23
 
 jobs:
+
+  #====================================================================
+  # JOB: Linux Native Engine Build and Validation
+  #====================================================================
+
   build-and-test:
+
+    name: Linux C++23 Engine Validation
+
     runs-on: ubuntu-latest
 
+    timeout-minutes: 30
+
     steps:
-      # ------------------------------------------------------------
-      # ------------------------------------------------------------
-      # 1. REPOSITORY & ENVIRONMENT PREPARATION
-      # ------------------------------------------------------------
-      # ------------------------------------------------------------
-      
-      - name: Checkout repository
+
+      #---------------------------------------------------------------
+      # 1. Repository checkout
+      #---------------------------------------------------------------
+
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # ------------------------------------------------------------
-      # Resource Initialization & Structured Logging
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 2. Initialize structured logging
+      #---------------------------------------------------------------
 
       - name: Initialize Workflow Logs
+        shell: bash
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          log_event() {
-            jq -n \
-              --arg ts "$TIMESTAMP" \
-              --arg lvl "$1" \
-              --arg msg "$2" \
-              '{timestamp: $ts, component: "linux-validator", level: $lvl, message: $msg}' -c
-          }
-          log_event "INFO" "Starting native engine validation suite"
+          set -euo pipefail
 
-      - name: Create marker file
-        run: touch marker_file.txt
+          TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
-      - name: Install Toolchain
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake
+          jq -nc \
+            --arg timestamp "$TIMESTAMP" \
+            --arg component "linux-validator" \
+            --arg level "INFO" \
+            --arg message "Starting C++23 native engine validation" \
+            '{
+              timestamp: $timestamp,
+              component: $component,
+              level: $level,
+              message: $message
+            }'
 
-      - name: Show directory structure
-        run: ls -R
+      #---------------------------------------------------------------
+      # 3. Install native build dependencies
+      #---------------------------------------------------------------
 
-      # ------------------------------------------------------------
-      # ------------------------------------------------------------
-      # 2. ARCHITECTURAL CONFIGURATION (Updated Paths)
-      # ------------------------------------------------------------
-      # ------------------------------------------------------------
-
-      - name: Use local app CMakeLists
-        # TRICK: Swap the default CMakeLists with a specialized version 
-        # for local/standalone app building. This allows us to build 
-        # a testable executable without modifying the core API build logic.
+      - name: Install Native Toolchain
+        shell: bash
         run: |
-          cp Backend/CaseConversionAPI/CppLib/CMakeListsLocalApp.txt \
-             Backend/CaseConversionAPI/CppLib/CMakeLists.txt
-          echo "{\"event\": \"CONFIG_SWAP\", \"status\": \"SUCCESS\", \"target\": \"LocalApp\"}"
+          set -euo pipefail
 
-      - name: Configure String Conversion
+          sudo apt-get update
+
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            jq
+
+      #---------------------------------------------------------------
+      # 4. Verify build environment
+      #---------------------------------------------------------------
+
+      - name: Verify Build Environment
+        shell: bash
         run: |
-          cmake -S Backend/CaseConversionAPI/CppLib \
-                -B Backend/CaseConversionAPI/CppLib/build \
-                -DCMAKE_BUILD_TYPE=Release
-      
-      # ------------------------------------------------------------
-      # 3. Compilation & Runtime Validation
-      # ------------------------------------------------------------
-      # ------------------------------------------------------------
-      # 3. Compilation & Runtime Validation
-      # ------------------------------------------------------------
+          set -euo pipefail
 
-      - name: Build project
-        run: cmake --build Backend/CaseConversionAPI/CppLib/build --parallel
+          echo "========== Compiler =========="
+          c++ --version
 
-      - name: Run String Conversion App
+          echo "========== CMake =========="
+          cmake --version
+
+          echo "========== Ninja =========="
+          ninja --version
+
+          echo "========== Architecture =========="
+          uname -m
+
+          echo "========== Operating System =========="
+          uname -a
+
+          CMAKE_VERSION="$(cmake --version | head -n 1 | awk '{print $3}')"
+
+          if ! dpkg --compare-versions "$CMAKE_VERSION" ge 3.25; then
+            echo "::error::CMake 3.25 or newer is required."
+            exit 1
+          fi
+
+      #---------------------------------------------------------------
+      # 5. Validate source configuration
+      #---------------------------------------------------------------
+
+      - name: Validate Native Project Structure
+        shell: bash
         run: |
-          ./Backend/CaseConversionAPI/CppLib/build/app
-          echo "{\"event\": \"RUNTIME_EXECUTION\", \"binary\": \"app\", \"status\": \"PASSED\"}"
+          set -euo pipefail
 
-      # ------------------------------------------------------------
-      # 4. NATIVE TEST EXECUTION (GOOGLE TEST)
-      # ------------------------------------------------------------
+          PROJECT_DIR="$CPP_LIB_DIR"
 
-      # ------------------------------------------------------------
-      # 4. NATIVE TEST EXECUTION (GOOGLE TEST)
-      # ------------------------------------------------------------
+          REQUIRED_FILES=(
+            "$PROJECT_DIR/CMakeLists.txt"
+            "$PROJECT_DIR/src/sourcecode.cpp"
+            "$PROJECT_DIR/src/ProcessStringDLL.cpp"
+          )
 
-      - name: Run String Conversion Tests with Logs
-        run: ./Backend/CaseConversionAPI/CppLib/build/runTests --gtest_output=console --gtest_brief=0
+          for FILE in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$FILE" ]; then
+              echo "::error::Required file missing: $FILE"
+              exit 1
+            fi
+          done
 
+          echo "Native project structure validated."
 
-      - name: Finalize Status
+      #---------------------------------------------------------------
+      # 6. Configure C++23 project
+      #---------------------------------------------------------------
+
+      - name: Configure C++23 Native Engine
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake -S "$CPP_LIB_DIR" \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+            -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DBUILD_TESTING=ON \
+            -DSTRINGCONVERSION_ENABLE_ASAN=OFF
+
+      #---------------------------------------------------------------
+      # 7. Verify configured targets
+      #---------------------------------------------------------------
+
+      - name: Inspect CMake Build Targets
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "========== Available CMake Targets =========="
+
+          cmake --build "$BUILD_DIR" --target help
+
+          echo "========== Generated Build Files =========="
+
+          find "$BUILD_DIR" -maxdepth 4 -type f \
+            \( -name 'app' \
+            -o -name 'runTests' \
+            -o -name 'ProcessStringDLL.so*' \) \
+            -print
+
+          echo "========== CMake Target Inspection Complete =========="
+
+      #---------------------------------------------------------------
+      # 8. Verify C++23 compiler flags
+      #---------------------------------------------------------------
+
+      - name: Verify C++23 Compilation Configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if ! grep -Eq \
+            '(-std=gnu\+\+23|-std=c\+\+23|--std=c\+\+23)' \
+            "$BUILD_DIR/compile_commands.json"; then
+
+            echo "::error::C++23 compiler flag not found."
+            cat "$BUILD_DIR/compile_commands.json"
+            exit 1
+          fi
+
+          echo "C++23 compiler configuration verified."
+
+      #---------------------------------------------------------------
+      # 9. Build native targets
+      #---------------------------------------------------------------
+
+      - name: Build Native Application and Libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake --build "$BUILD_DIR" \
+            --config Release \
+            --parallel 4
+
+      #---------------------------------------------------------------
+      # 10. Verify generated binaries
+      #---------------------------------------------------------------
+
+      - name: Verify Native Build Artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REQUIRED_BINARIES=(
+            "$BUILD_DIR/app"
+            "$BUILD_DIR/runTests"
+            "$BUILD_DIR/ProcessStringDLL.so"
+          )
+
+          for BINARY in "${REQUIRED_BINARIES[@]}"; do
+
+            if [ ! -f "$BINARY" ]; then
+              echo "::error::Expected binary not found: $BINARY"
+              find "$BUILD_DIR" -maxdepth 5 -type f
+              exit 1
+            fi
+
+            ls -lh "$BINARY"
+
+          done
+
+      #---------------------------------------------------------------
+      # 11. Run standalone application
+      #---------------------------------------------------------------
+
+      - name: Run String Conversion Application
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP="$BUILD_DIR/app"
+
+          if [ ! -x "$APP" ]; then
+            echo "::error::Application is not executable."
+            exit 1
+          fi
+
+          "$APP"
+
+          jq -nc \
+            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            '{
+              timestamp: $timestamp,
+              event: "RUNTIME_EXECUTION",
+              binary: "app",
+              status: "PASSED"
+            }'
+
+      #---------------------------------------------------------------
+      # 12. Run GoogleTest
+      #---------------------------------------------------------------
+
+      - name: Run Native GoogleTest Suite
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p test-results
+
+          echo "========== Registered CTest Tests =========="
+
+          ctest --test-dir "$BUILD_DIR" --show-only
+
+          TEST_COUNT="$(
+            ctest --test-dir "$BUILD_DIR" --show-only |
+            grep -Ec 'Test #[0-9]+:' || true
+          )"
+
+          if [ "$TEST_COUNT" -eq 0 ]; then
+            echo "::error::No CTest tests were registered."
+            exit 1
+          fi
+
+          ctest \
+            --test-dir "$BUILD_DIR" \
+            --output-on-failure \
+            --output-junit "$GITHUB_WORKSPACE/test-results/native-tests.xml"
+
+      #---------------------------------------------------------------
+      # 13. Run direct GoogleTest diagnostic
+      #---------------------------------------------------------------
+
+      - name: Verify GoogleTest Execution
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$BUILD_DIR/runTests" --gtest_brief=0
+
+      #---------------------------------------------------------------
+      # 14. Upload test results
+      #---------------------------------------------------------------
+
+      - name: Upload Native Test Results
         if: always()
-        run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          jq -n \
-            --arg ts "$TIMESTAMP" \
-            --arg st "${{ job.status }}" \
-            '{timestamp: $ts, event: "ENGINE_VALIDATION_COMPLETE", status: $st}' -c
+        uses: actions/upload-artifact@v4
+        with:
+          name: Linux-Native-Test-Results
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 14
 
+      #---------------------------------------------------------------
+      # 15. Finalize workflow
+      #---------------------------------------------------------------
 
-      - name: Finalize Status
+      - name: Finalize Engine Validation
         if: always()
+        shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          jq -n \
-            --arg ts "$TIMESTAMP" \
-            --arg st "${{ job.status }}" \
-            '{timestamp: $ts, event: "ENGINE_VALIDATION_COMPLETE", status: $st}' -c
+          jq -nc \
+            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            --arg status "$JOB_STATUS" \
+            '{
+              timestamp: $timestamp,
+              event: "ENGINE_VALIDATION_COMPLETE",
+              component: "linux-native-engine",
+              status: $status
+            }'

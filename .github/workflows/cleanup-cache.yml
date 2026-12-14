@@ -1,103 +1,352 @@
+
 #*********************************************************************/
-# SYSTEM      : GitHub Actions Infrastructure                        */
-# SUBSYSTEM   : CI/CD Resource Management                            */
-# COMPONENT   : stale-cache-cleanup                                  */
-# VERSION     : 1.2                                                  */
-#                                                                    */
-# DESCRIPTION : Automatically purges GitHub Actions caches older     */
-#               than 7 days. Ensures the 10GB repository limit is    */
-#               not exceeded to prevent CI failure across the        */
-#               polyglot build matrix (C++ & .NET).                  */
-#                                                                    */
-# SIDE EFFECTS: Irreversibly deletes cache blobs. May increase build */
-#               times slightly on the first run post-cleanup.        */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author          Description                       */
-# ---  ----------  --------------  --------------------------------- */
-# 1.0  2026-05-03  Nitish Singh    Initial Implementation            */
-# 1.1  2026-05-11  Nitish Singh    Migrated to AWK parsing to        */
-#                                  resolve --json compatibility bugs.*/
-# 1.2  2026-05-11  Nitish Singh    Updated Trigger Logic & Anchors   */
-# 1.3  2026-05-11  Nitish Singh    Reverted Back to previous logic   */
+# SYSTEM      : GitHub Actions Infrastructure
+# SUBSYSTEM   : CI/CD Resource Management
+# COMPONENT   : stale-cache-cleanup
+# VERSION     : 1.3
+#
+# DESCRIPTION : Automatically removes GitHub Actions caches that
+#               have not been accessed for more than seven days.
+#
+# SAFETY      : Uses cache IDs, structured JSON, pagination,
+#               deletion limits, and manual dry-run mode.
+#
 #*********************************************************************/
 
-name: Cache Cleanup
+name: "Cache Cleanup"
 
 on:
   schedule:
-    - cron: '30 18 * * *' # Midnight IST (18:30 UTC)
-  workflow_dispatch: {}
+    - cron: "30 18 * * *" # 00:00 IST
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview stale caches without deleting them"
+        required: true
+        type: boolean
+        default: true
 
 permissions:
-  actions: write    
-  contents: read  
+  actions: write
+  contents: read
+
+concurrency:
+  group: actions-cache-cleanup
+  cancel-in-progress: false
 
 jobs:
   cleanup:
+    name: "Remove Stale GitHub Actions Caches"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RETENTION_DAYS: "7"
+      MAX_DELETIONS: "100"
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
 
     steps:
-      - name: Install Cache Extension
-        run: |
-          gh extension install actions/gh-actions-cache
+      # ------------------------------------------------------------
+      # Initialization
+      # ------------------------------------------------------------
 
-      - name: Delete Old Caches
+      - name: Initialize Cleanup Logs
+        shell: bash
         run: |
-          # Dependency Check
-          command -v jq >/dev/null 2>&1 || { echo >&2 "FATAL: jq required; aborting."; exit 1; }
-          command -v gh >/dev/null 2>&1 || { echo >&2 "FATAL: gh CLI required; aborting."; exit 1; }
+          set -euo pipefail
 
-          REPO=${{ github.repository }}
+          command -v gh >/dev/null
+          command -v jq >/dev/null
+          command -v date >/dev/null
+
           TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-          # Structured Logging Function 
+          jq -n -c \
+            --arg timestamp "${TIMESTAMP}" \
+            --arg repository "${GH_REPO}" \
+            --arg retention "${RETENTION_DAYS}" \
+            --arg dry_run "${DRY_RUN}" \
+            '{
+              timestamp: $timestamp,
+              repository: $repository,
+              event: "CACHE_CLEANUP_START",
+              retention_days: $retention,
+              dry_run: $dry_run
+            }'
+
+          gh auth status
+
+      # ------------------------------------------------------------
+      # Retrieve Cache Inventory
+      # ------------------------------------------------------------
+
+      - name: Fetch Cache Inventory
+        id: inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TEMP_DIR="${RUNNER_TEMP}/cache-cleanup"
+          mkdir -p "${TEMP_DIR}"
+
+          PAGE=1
+          TOTAL_CACHES=0
+
+          while true; do
+            RESPONSE="${TEMP_DIR}/page-${PAGE}.json"
+
+            echo "Fetching cache page ${PAGE}..."
+
+            gh api \
+              --method GET \
+              "repos/${GH_REPO}/actions/caches" \
+              -f per_page=100 \
+              -f page="${PAGE}" \
+              > "${RESPONSE}"
+
+            jq -e '
+              (.actions_caches | type) == "array"
+              and (.total_count | type) == "number"
+            ' "${RESPONSE}" >/dev/null
+
+            PAGE_COUNT=$(jq '.actions_caches | length' "${RESPONSE}")
+
+            if [[ "${PAGE_COUNT}" -eq 0 ]]; then
+              break
+            fi
+
+            TOTAL_CACHES=$((TOTAL_CACHES + PAGE_COUNT))
+            PAGE=$((PAGE + 1))
+          done
+
+          echo "total_caches=${TOTAL_CACHES}" >> "${GITHUB_OUTPUT}"
+          echo "pages_fetched=$((PAGE - 1))" >> "${GITHUB_OUTPUT}"
+
+          echo "Total cache entries retrieved: ${TOTAL_CACHES}"
+
+      # ------------------------------------------------------------
+      # Identify and Delete Stale Caches
+      # ------------------------------------------------------------
+
+      - name: Delete Caches Older Than Seven Days
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TEMP_DIR="${RUNNER_TEMP}/cache-cleanup"
+
+          NOW_TS=$(date -u +%s)
+          RETENTION_SECONDS=$((RETENTION_DAYS * 86400))
+          CUTOFF_TS=$((NOW_TS - RETENTION_SECONDS))
+
+          DELETED=0
+          SKIPPED=0
+          FAILED=0
+          SCANNED=0
+          LIMIT_REACHED=false
+
           log_event() {
-            local level=$1
-            local message=$2
-            local cache_key=$3
-            local age=$4
-            jq -n \
-              --arg ts "$TIMESTAMP" \
-              --arg repo "$REPO" \
-              --arg lvl "$level" \
-              --arg msg "$message" \
-              --arg key "$cache_key" \
-              --arg age "$age" \
-              '{timestamp: $ts, repository: $repo, level: $lvl, message: $msg, cache_key: $key, age_days: $age}' -c
+            local level="$1"
+            local message="$2"
+            local cache_id="$3"
+            local cache_key="$4"
+            local age_days="$5"
+
+            local timestamp
+            timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+            jq -n -c \
+              --arg timestamp "${timestamp}" \
+              --arg repository "${GH_REPO}" \
+              --arg level "${level}" \
+              --arg message "${message}" \
+              --arg cache_id "${cache_id}" \
+              --arg cache_key "${cache_key}" \
+              --arg age_days "${age_days}" \
+              '{
+                timestamp: $timestamp,
+                repository: $repository,
+                level: $level,
+                message: $message,
+                cache_id: $cache_id,
+                cache_key: $cache_key,
+                age_days: $age_days
+              }'
           }
 
-          echo "Fetching cache list for $REPO..." 
+          for RESPONSE in "${TEMP_DIR}"/page-*.json; do
+            [[ -f "${RESPONSE}" ]] || continue
 
-          gh actions-cache list -R $REPO --limit 100 | tail -n +2 | while read -r line; do
-            
-            # Using awk for reliable column extraction regardless of whitespace variation
-            KEY=$(echo "$line" | awk '{print $2}')
-            LAST_USED=$(echo "$line" | awk '{print $6}')
+            while IFS= read -r CACHE; do
+              [[ -n "${CACHE}" ]] || continue
 
-            # Safety check: skip if extraction failed
-            [[ -z "$KEY" || -z "$LAST_USED" ]] && continue
+              SCANNED=$((SCANNED + 1))
 
-            # Convert to Epoch and calculate delta
-            LAST_USED_TS=$(date -d "$LAST_USED" +%s 2>/dev/null || echo 0)
-            NOW_TS=$(date +%s)
-            AGE=$(( (NOW_TS - LAST_USED_TS) / 86400 ))
+              CACHE_ID=$(jq -r '.id' <<< "${CACHE}")
+              CACHE_KEY=$(jq -r '.key' <<< "${CACHE}")
 
-            if [ "$AGE" -gt 7 ]; then
-              log_event "INFO" "Deleting stale cache" "$KEY" "$AGE"
-              gh actions-cache delete "$KEY" -R $REPO --confirm || true
-            else
-              log_event "DEBUG" "Skipping active cache" "$KEY" "$AGE"
+              LAST_USED=$(jq -r \
+                '.last_accessed_at // .created_at // empty' \
+                <<< "${CACHE}")
+
+              if [[ ! "${CACHE_ID}" =~ ^[0-9]+$ || -z "${LAST_USED}" ]]; then
+                log_event \
+                  "WARNING" \
+                  "Skipping cache with invalid metadata" \
+                  "${CACHE_ID}" \
+                  "${CACHE_KEY}" \
+                  "unknown"
+
+                SKIPPED=$((SKIPPED + 1))
+                continue
+              fi
+
+              LAST_USED_TS=$(date -u -d "${LAST_USED}" +%s 2>/dev/null || echo "")
+
+              if [[ ! "${LAST_USED_TS}" =~ ^[0-9]+$ ]]; then
+                log_event \
+                  "WARNING" \
+                  "Skipping cache with invalid timestamp" \
+                  "${CACHE_ID}" \
+                  "${CACHE_KEY}" \
+                  "unknown"
+
+                SKIPPED=$((SKIPPED + 1))
+                continue
+              fi
+
+              AGE_SECONDS=$((NOW_TS - LAST_USED_TS))
+              AGE_DAYS=$((AGE_SECONDS / 86400))
+
+              if [[ "${LAST_USED_TS}" -ge "${CUTOFF_TS}" ]]; then
+                log_event \
+                  "INFO" \
+                  "Keeping recently accessed cache" \
+                  "${CACHE_ID}" \
+                  "${CACHE_KEY}" \
+                  "${AGE_DAYS}"
+
+                SKIPPED=$((SKIPPED + 1))
+                continue
+              fi
+
+              if [[ "${DRY_RUN}" == "true" ]]; then
+                log_event \
+                  "INFO" \
+                  "DRY RUN: stale cache identified; no deletion performed" \
+                  "${CACHE_ID}" \
+                  "${CACHE_KEY}" \
+                  "${AGE_DAYS}"
+
+                SKIPPED=$((SKIPPED + 1))
+                continue
+              fi
+
+              if [[ "${DELETED}" -ge "${MAX_DELETIONS}" ]]; then
+                LIMIT_REACHED=true
+
+                log_event \
+                  "WARNING" \
+                  "Deletion safety limit reached" \
+                  "${CACHE_ID}" \
+                  "${CACHE_KEY}" \
+                  "${AGE_DAYS}"
+
+                break
+              fi
+
+              log_event \
+                "INFO" \
+                "Deleting stale cache" \
+                "${CACHE_ID}" \
+                "${CACHE_KEY}" \
+                "${AGE_DAYS}"
+
+              if gh api \
+                --method DELETE \
+                "repos/${GH_REPO}/actions/caches/${CACHE_ID}" \
+                >/dev/null; then
+
+                DELETED=$((DELETED + 1))
+
+                log_event \
+                  "SUCCESS" \
+                  "Cache deleted successfully" \
+                  "${CACHE_ID}" \
+                  "${CACHE_KEY}" \
+                  "${AGE_DAYS}"
+              else
+                FAILED=$((FAILED + 1))
+
+                log_event \
+                  "ERROR" \
+                  "Cache deletion failed" \
+                  "${CACHE_ID}" \
+                  "${CACHE_KEY}" \
+                  "${AGE_DAYS}"
+              fi
+
+            done < <(jq -c '.actions_caches[]?' "${RESPONSE}")
+
+            if [[ "${LIMIT_REACHED}" == "true" ]]; then
+              break
             fi
           done
+
+          {
+            echo "SCANNED=${SCANNED}"
+            echo "DELETED=${DELETED}"
+            echo "SKIPPED=${SKIPPED}"
+            echo "FAILED=${FAILED}"
+            echo "LIMIT_REACHED=${LIMIT_REACHED}"
+          } >> "${GITHUB_ENV}"
+
+          echo "Scanned: ${SCANNED}"
+          echo "Deleted: ${DELETED}"
+          echo "Skipped: ${SKIPPED}"
+          echo "Failed: ${FAILED}"
+
+          if [[ "${LIMIT_REACHED}" == "true" ]]; then
+            echo "::warning::Maximum deletion limit reached. Remaining caches were not processed."
+          fi
+
+          if [[ "${FAILED}" -gt 0 ]]; then
+            echo "::error::One or more cache deletions failed."
+            exit 1
+          fi
+
+      # ------------------------------------------------------------
+      # Final Audit
+      # ------------------------------------------------------------
+
+      - name: Finalize Cleanup Logs
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          jq -n -c \
+            --arg timestamp "${TIMESTAMP}" \
+            --arg repository "${GH_REPO}" \
+            --arg status "${{ job.status }}" \
+            --arg scanned "${SCANNED:-0}" \
+            --arg deleted "${DELETED:-0}" \
+            --arg skipped "${SKIPPED:-0}" \
+            --arg failed "${FAILED:-0}" \
+            --arg dry_run "${DRY_RUN}" \
+            '{
+              timestamp: $timestamp,
+              repository: $repository,
+              event: "CACHE_CLEANUP_COMPLETE",
+              status: $status,
+              dry_run: $dry_run,
+              scanned: $scanned,
+              deleted: $deleted,
+              skipped: $skipped,
+              failed: $failed
+            }'

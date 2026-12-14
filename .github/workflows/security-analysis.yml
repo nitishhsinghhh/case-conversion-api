@@ -1,126 +1,264 @@
+
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : Security Pipeline - CodeQL Semantic Analysis         */
-# COMPONENT   : security-audit-polyglot                              */
-# VERSION     : 1.3                                                  */
-#                                                                    */
-# DESCRIPTION : Performs SAST (Static Application Security Testing)   */
-#               across the polyglot stack (C++, C#, TS, Actions).     */
-#               Identifies memory safety issues in Native C++ and     */
-#               validates P/Invoke security in the .NET layer.        */
-#                                                                    */
-# SIDE EFFECTS: Generates SARIF security alerts. Requires manual      */
-#               build orchestration for nested C++ monorepo paths.    */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-18  Nitish Singh     Initial Security Orchestration   */
-# 1.1  2026-04-18  Nitish Singh     Fix: Manual Build for C++ Lib    */
-# 1.2  2026-04-24  Nitish Singh     Finalized Naming & Header        */
-# 1.3  2026-05-12  Nitish Singh     Refactored Header & Log Logic    */
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM    : Security Pipeline - CodeQL Semantic Analysis
+# COMPONENT   : security-audit-polyglot
+# VERSION     : 2.0
+#
+# DESCRIPTION : Performs SAST across the polyglot stack:
+#               C++, C#, TypeScript/JavaScript, and GitHub Actions.
+#
+#               Captures native C++ compilation data and performs
+#               semantic security analysis using CodeQL.
+#
+# SIDE EFFECTS: Uploads SARIF security findings to GitHub Security.
+#
+# LICENSE     : Apache License, Version 2.0
 #*********************************************************************/
 
 name: "Security Audit"
 
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
+
   pull_request:
-    branches: [ "main" ]
+    branches:
+      - main
+
   schedule:
     - cron: '30 23 * * 1'
+
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+
+  #====================================================================
+  # CodeQL Polyglot Security Analysis
+  #====================================================================
+
   analyze:
-    name: Analyze (${{ matrix.language }})
-    runs-on: ${{ (matrix.language == 'swift' && 'macos-latest') || 'ubuntu-latest' }}
-    timeout-minutes: 360
+
+    name: "CodeQL - ${{ matrix.language }}"
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 90
+
     permissions:
-      security-events: write
-      packages: read
       contents: read
+      security-events: write
 
     strategy:
       fail-fast: false
+
       matrix:
         include:
+
+          #-----------------------------------------------------------
+          # GitHub Actions workflow analysis
+          #-----------------------------------------------------------
+
           - language: actions
             build-mode: none
+
+          #-----------------------------------------------------------
+          # Native C/C++ semantic analysis
+          #-----------------------------------------------------------
+
           - language: c-cpp
             build-mode: manual
+
+          #-----------------------------------------------------------
+          # .NET C# semantic analysis
+          #-----------------------------------------------------------
+
           - language: csharp
-            build-mode: none
+            build-mode: autobuild
+
+          #-----------------------------------------------------------
+          # JavaScript and TypeScript analysis
+          #-----------------------------------------------------------
+
           - language: javascript-typescript
             build-mode: none
 
     steps:
-      - name: Checkout repository
+
+      #---------------------------------------------------------------
+      # 1. Repository checkout
+      #---------------------------------------------------------------
+
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      # ------------------------------------------------------------
-      # Resource Initialization & Logging
-      # ------------------------------------------------------------
-        
+      #---------------------------------------------------------------
+      # 2. Initialize security logging
+      #---------------------------------------------------------------
+
       - name: Initialize Security Audit Logs
         shell: bash
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"SAST_SCAN_INIT\", \"lang\": \"${{ matrix.language }}\"}"
+          set -euo pipefail
 
-      - name: Install compiler & CMake (Linux)
+          jq -nc \
+            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            --arg language "${{ matrix.language }}" \
+            '{
+              timestamp: $timestamp,
+              event: "SAST_SCAN_INIT",
+              component: "codeql-security-audit",
+              language: $language,
+              status: "STARTED"
+            }'
+
+      #---------------------------------------------------------------
+      # 3. Install native build dependencies
+      #---------------------------------------------------------------
+
+      - name: Install Native Toolchain
         if: matrix.language == 'c-cpp'
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake jq
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      # ------------------------------------------------------------
-      # CodeQL Engine Initialization
-      # ------------------------------------------------------------
+          sudo apt-get update
 
-      - name: Initialize CodeQL Engine
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            ninja-build \
+            jq
+
+          c++ --version
+          cmake --version
+          ninja --version
+
+      #---------------------------------------------------------------
+      # 4. Initialize CodeQL
+      #---------------------------------------------------------------
+
+      - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended,security-and-quality
 
-      # ------------------------------------------------------------
-      # Compilation Layer (Manual Build for Native Interop)
-      # ------------------------------------------------------------
+      #---------------------------------------------------------------
+      # 5. Validate C++ project structure
+      #---------------------------------------------------------------
 
-      - name: Run Manual Build (C++ Native Engine)
-        if: matrix.build-mode == 'manual' && matrix.language == 'c-cpp'
+      - name: Validate Native Project
+        if: matrix.language == 'c-cpp'
         shell: bash
         run: |
-          echo "{\"event\": \"SEMANTIC_BUILD_START\", \"path\": \"Backend/CaseConversionAPI/CppLib\"}"
-          cd Backend/CaseConversionAPI/CppLib
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --config Release --parallel
+          set -euo pipefail
 
-      # ------------------------------------------------------------
-      # Semantic Analysis & SARIF Generation
-      # ------------------------------------------------------------
+          CPP_ROOT="Backend/CaseConversionAPI/CppLib"
+
+          if [ ! -f "$CPP_ROOT/CMakeLists.txt" ]; then
+            echo "::error::Native CMakeLists.txt not found."
+            exit 1
+          fi
+
+          echo "Native project:"
+          echo "$CPP_ROOT"
+
+      #---------------------------------------------------------------
+      # 6. Configure C++ project for CodeQL extraction
+      #---------------------------------------------------------------
+
+      - name: Configure Native C++ Build
+        if: matrix.language == 'c-cpp'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake \
+            -S Backend/CaseConversionAPI/CppLib \
+            -B Backend/CaseConversionAPI/CppLib/build-codeql \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=23 \
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+            -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      #---------------------------------------------------------------
+      # 7. Manual C++ build for semantic extraction
+      #---------------------------------------------------------------
+
+      - name: Build Native C++ Engine
+        if: matrix.language == 'c-cpp'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cmake \
+            --build Backend/CaseConversionAPI/CppLib/build-codeql \
+            --config Release \
+            --parallel 2
+
+      #---------------------------------------------------------------
+      # 8. Verify native compilation database
+      #---------------------------------------------------------------
+
+      - name: Verify C++ Compilation Database
+        if: matrix.language == 'c-cpp'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DATABASE="Backend/CaseConversionAPI/CppLib/build-codeql/compile_commands.json"
+
+          if [ ! -s "$DATABASE" ]; then
+            echo "::error::C++ compilation database was not generated."
+            exit 1
+          fi
+
+          jq -e 'type == "array" and length > 0' "$DATABASE"
+
+          echo "Native compilation database verified."
+
+      #---------------------------------------------------------------
+      # 9. Perform CodeQL semantic analysis
+      #---------------------------------------------------------------
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
         with:
-          category: "/language:${{matrix.language}}"
+          category: "/language:${{ matrix.language }}"
+          upload: true
 
-      - name: Finalize Status
+      #---------------------------------------------------------------
+      # 10. Finalize security scan
+      #---------------------------------------------------------------
+
+      - name: Finalize Security Audit
         if: always()
         shell: bash
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          echo "{\"timestamp\": \"$TIMESTAMP\", \"event\": \"SAST_SCAN_COMPLETE\", \"status\": \"${{ job.status }}\"}"
+          set -euo pipefail
+
+          jq -nc \
+            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            --arg language "${{ matrix.language }}" \
+            --arg status "$JOB_STATUS" \
+            '{
+              timestamp: $timestamp,
+              event: "SAST_SCAN_COMPLETE",
+              component: "codeql-security-audit",
+              language: $language,
+              status: $status
+            }'

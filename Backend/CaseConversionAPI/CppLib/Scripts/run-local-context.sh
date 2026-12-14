@@ -1,68 +1,35 @@
+
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : Native Processing Engine                             */
-# COMPONENT   : run-local                                            */
-# VERSION     : 1.5                                                  */
-#                                                                    */
-# DESCRIPTION : Builds and executes the standalone native CLI        */
-#               application without altering the primary library     */
-#               architecture or repository workflow.                 */
-#                                                                    */
-#               Performs temporary build-context substitution,       */
-#               automated source formatting, optimized Apple         */
-#               Silicon compilation, and controlled restoration      */
-#               of the native project configuration.                 */
-#                                                                    */
-# FEATURES    :                                                      */
-#               * Dynamic workspace synchronization                  */
-#               * Safe CMakeLists backup and restore workflow        */
-#               * Apple Silicon (M-Series) optimization             */
-#               * Automated clang-format integration                 */
-#               * Parallelized multi-core compilation                */
-#               * Execution context validation                       */
-#               * Automated cleanup and restoration                  */
-#               * Standalone CLI application execution               */
-#                                                                    */
-# SIDE EFFECTS: Temporarily replaces the active CMakeLists.txt       */
-#               configuration during execution. Generates build      */
-#               artifacts and modifies local build directories.      */
-#                                                                    */
-# LOCATION    : Backend/CaseConversionAPI/CppLib/Scripts/            */
-#               run-local.sh                                         */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-16  Nitish Singh     Initial local application        */
-#                                   runner implementation.           */
-# 1.1  2026-04-16  Nitish Singh     Added absolute path handling     */
-#                                   and restoration safeguards.      */
-# 1.2  2026-05-09  Nitish Singh     Added Apple Silicon              */
-#                                   optimizations and cleanup.       */
-# 1.3  2026-05-16  Nitish Singh     Added execution context          */
-#                                   validation and path sync.        */
-# 1.4  2026-05-28  Nitish Singh     Added automated clang-format     */
-#                                   execution and fallback logic.    */
-# 1.5  2026-05-30  Nitish Singh     Infrastructure header            */
-#                                   normalization and subsystem      */
-#                                   classification alignment.        */
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM   : Native Processing Engine
+# COMPONENT   : run-local
+# VERSION     : 2.0
+#
+# DESCRIPTION : Builds and executes the standalone native CLI using
+#               the C++23 language standard on Apple Silicon.
+#
+# FEATURES    :
+#               * C++23 compilation
+#               * Apple Silicon ARM64 optimization
+#               * Safe CMake configuration backup and restoration
+#               * Automated clang-format integration
+#               * Parallel compilation
+#               * Build and execution validation
+#               * Failure-safe configuration restoration
+#
+# LOCATION    : Backend/CaseConversionAPI/CppLib/Scripts/
+#               run-local.sh
+#
+# LICENSE     : Apache License, Version 2.0
+# AUTHOR      : Nitish Singh
 #*********************************************************************/
 
-set -euo pipefail
+set -Eeuo pipefail
 
 #*********************************************************************/
-# Logging Utilities                                                  */
+# Logging Utilities
 #*********************************************************************/
 
 RED='\033[0;31m'
@@ -71,106 +38,175 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-timestamp() { date +"%Y-%m-%d %H:%M:%S"; }
-log_info() { echo -e "${BLUE}[$(timestamp)] [INFO]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[$(timestamp)] [WARN]${NC} $1"; }
-log_error() { echo -e "${RED}[$(timestamp)] [ERROR]${NC} $1"; }
-log_success() { echo -e "${GREEN}[$(timestamp)] [SUCCESS]${NC} $1"; }
+timestamp() {
+    date +"%Y-%m-%d %H:%M:%S"
+}
+
+log_info() {
+    printf "${BLUE}[%s] [INFO]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_warn() {
+    printf "${YELLOW}[%s] [WARN]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_error() {
+    printf "${RED}[%s] [ERROR]${NC} %s\n" "$(timestamp)" "$1" >&2
+}
+
+log_success() {
+    printf "${GREEN}[%s] [SUCCESS]${NC} %s\n" "$(timestamp)" "$1"
+}
 
 #*********************************************************************/
-# 1. Environment & Path Synchronization                              */
+# 1. Environment & Path Synchronization
 #*********************************************************************/
 
 log_info "Synchronizing workspace context..."
 
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
+SCRIPT_DIR="$(
+    cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1
+    pwd
+)"
+
 CPP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+readonly BUILD_DIR="$CPP_ROOT/build/macos-latest"
+readonly ORIGINAL_CMAKE="$CPP_ROOT/CMakeLists.txt"
+readonly LOCAL_CMAKE="$CPP_ROOT/CMakeListsLocalApp.txt"
+readonly BACKUP_CMAKE="$CPP_ROOT/CMakeLists.txt.run-local.bak"
+
 cd "$CPP_ROOT"
 
-if [ ! -f "CMakeListsLocalApp.txt" ]; then
-    log_error "Critical file missing: CMakeListsLocalApp.txt not found in $CPP_ROOT"
+if [[ ! -f "$LOCAL_CMAKE" ]]; then
+    log_error "Missing CMakeListsLocalApp.txt"
     exit 1
 fi
 
-readonly BUILD_DIR="$CPP_ROOT/build/macos-latest"
+if [[ ! -f "$ORIGINAL_CMAKE" ]]; then
+    log_error "Missing original CMakeLists.txt"
+    exit 1
+fi
 
-log_success "Workspace synchronized: $(pwd)"
+if [[ -e "$BACKUP_CMAKE" ]]; then
+    log_error "Backup already exists. Refusing to overwrite: $BACKUP_CMAKE"
+    exit 1
+fi
+
+log_success "Workspace synchronized: $CPP_ROOT"
 
 #*********************************************************************/
-# 2. Safety Backup & Context Swap                                    */
+# 2. Safety Backup & Context Swap
 #*********************************************************************/
 
-log_info "Swapping to Local App Configuration..."
+log_info "Switching to standalone CLI configuration..."
 
-# Create a backup of the original C++ library CMakeLists
-cp CMakeLists.txt CMakeLists.txt.bak
+cp -p "$ORIGINAL_CMAKE" "$BACKUP_CMAKE"
 
-# Overwrite with the standalone CLI App configuration
-cp CMakeListsLocalApp.txt CMakeLists.txt
+RESTORE_REQUIRED=1
 
 cleanup() {
-    if [ -f "$CPP_ROOT/CMakeLists.txt.bak" ]; then
-        mv "$CPP_ROOT/CMakeLists.txt.bak" "$CPP_ROOT/CMakeLists.txt"
-        log_success "Configuration context restored."
+    local exit_code=$?
+
+    trap - EXIT
+
+    if [[ "$RESTORE_REQUIRED" -eq 1 ]]; then
+        if mv -f "$BACKUP_CMAKE" "$ORIGINAL_CMAKE"; then
+            log_success "Original CMake configuration restored."
+        else
+            log_error "CRITICAL: Failed to restore original CMakeLists.txt"
+            exit_code=1
+        fi
     fi
+
+    exit "$exit_code"
 }
+
 trap cleanup EXIT
 
+cp "$LOCAL_CMAKE" "$ORIGINAL_CMAKE"
+
 #*********************************************************************/
-# 3. Build Phase (M2 Optimization)                                   */
+# 3. Build Configuration (C++23 / Apple Silicon)
 #*********************************************************************/
 
-log_info "===== Building CLI Application ====="
+log_info "===== Configuring C++23 CLI Application ====="
 
 mkdir -p "$BUILD_DIR"
 
-# Corrected M2 P-Core detection
-NUM_CORES=$(sysctl -n hw.perflevel0.logicalcpu 2>/dev/null || sysctl -n hw.ncpu || echo 2)
+NUM_CORES="$(
+    sysctl -n hw.perflevel0.logicalcpu 2>/dev/null ||
+    sysctl -n hw.ncpu 2>/dev/null ||
+    echo 2
+)"
 
-# FIX: Changed -arch arm6 to -arch arm64
+log_info "Detected compilation workers: $NUM_CORES"
+
 cmake -S "$CPP_ROOT" -B "$BUILD_DIR" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DARCH_ARM64=ON \
-      -DUSE_PCORES=ON \
-      -DCMAKE_OSX_ARCHITECTURES=arm64
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_STANDARD=23 \
+    -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+    -DCMAKE_CXX_EXTENSIONS=OFF \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DARCH_ARM64=ON \
+    -DUSE_PCORES=ON
 
-# Temporarily disable strict exit-on-error for the formatter target
-set +e
-log_info "Executing source workspace auto-formatting via clang-format..."
-cmake --build "$BUILD_DIR" --target format
-if [ $? -eq 0 ]; then
-    log_success "Workspace formatting complete."
+#*********************************************************************/
+# 4. Source Formatting
+#*********************************************************************/
+
+log_info "Running clang-format..."
+
+if cmake --build "$BUILD_DIR" --target format; then
+    log_success "Source formatting completed."
 else
-    log_warn "Formatting target encountered an initialization anomaly; proceeding to compilation."
+    log_warn "Formatting target failed. Continuing with compilation."
 fi
-set -e # Re-enable strict error tracking for compilation safety
-
-log_info "Utilizing $NUM_CORES cores for parallel compilation..."
-cmake --build "$BUILD_DIR" --config Release --parallel "$NUM_CORES"
-
-log_success "CLI App built successfully."
 
 #*********************************************************************/
-# 4. Execution Phase                                                 */
+# 5. Compilation
 #*********************************************************************/
 
-echo -e "\n===== Running CLI App (sourcecode.cpp) ====="
+log_info "===== Compiling C++23 CLI Application ====="
 
-APP_BIN=$(find "$BUILD_DIR" -maxdepth 2 \( -name "app" -o -name "app.exe" \) | head -n 1)
+cmake --build "$BUILD_DIR" \
+    --config Release \
+    --parallel "$NUM_CORES"
 
-if [[ -n "$APP_BIN" && -f "$APP_BIN" ]]; then
-    cd "$(dirname "$APP_BIN")"
-    ./$(basename "$APP_BIN")
-    log_success "Execution completed."
-else
-    log_error "Binary 'app' not found."
+log_success "C++23 CLI compilation completed."
+
+
+#*********************************************************************/
+# 6. Executable Discovery & Execution
+#*********************************************************************/
+
+log_info "===== Executing CLI Application ====="
+
+APP_BIN="$(find "$BUILD_DIR" -type f \
+    \( -name "app" -o -name "app.exe" \) \
+    -print -quit)"
+
+if [[ -z "$APP_BIN" ]]; then
+    log_error "CLI executable not found in $BUILD_DIR"
     exit 1
 fi
 
+if [[ ! -x "$APP_BIN" ]]; then
+    log_error "CLI executable is not executable: $APP_BIN"
+    exit 1
+fi
+
+log_info "Running: $APP_BIN"
+
+"$APP_BIN"
+
+log_success "CLI application executed successfully."
+
 #*********************************************************************/
-# 5. Workspace Restoration                                           */
+# 7. Workspace Restoration
 #*********************************************************************/
 
-# The trap handles the CMakeLists restoration.
 cd "$SCRIPT_DIR"
+
 log_info "Returned to scripts directory."
+log_success "C++23 local build workflow completed."

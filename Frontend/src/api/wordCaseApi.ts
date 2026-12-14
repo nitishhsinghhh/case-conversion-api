@@ -44,10 +44,11 @@ export interface ConvertResponse {
  * const result = await convertText({ text: "hello", choice: 4 });
  * console.log(result.convertedText); // "HELLO"
  */
+
 export async function convertText(
   request: ConvertRequest
 ): Promise<ConvertResponse> {
-  const API_ENDPOINT = "http://localhost:5050/api/WordCase/convert";
+  const API_ENDPOINT = "http://localhost:5000/api/WordCase/convert";
 
   // Logical check: choice can be 0, so we check against undefined
   if (!request.text || request.choice === undefined) {

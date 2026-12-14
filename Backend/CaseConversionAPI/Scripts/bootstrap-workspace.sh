@@ -1,64 +1,47 @@
-#!/bin/bash
+
+#!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure                     */
-# SUBSYSTEM   : Repository Bootstrap Framework                       */
-# COMPONENT   : create_structure                                     */
-# VERSION     : 1.4                                                  */
-#                                                                    */
-# DESCRIPTION : Generates the foundational monorepo directory        */
-#               hierarchy for the CaseConversionAPI platform.        */
-#               Initializes native C++ components, .NET API          */
-#               layers, test infrastructure, automation scripts,     */
-#               and repository-level configuration assets.           */
-#                                                                    */
-# FEATURES    :                                                      */
-#               * Native C++ project scaffolding                     */
-#               * .NET API workspace initialization                  */
-#               * Test framework directory generation                */
-#               * Infrastructure and automation layout creation      */
-#               * Root configuration and documentation setup         */
-#               * Monorepo architecture standardization              */
-#                                                                    */
-# SIDE EFFECTS: Creates directories, generates boilerplate source    */
-#               files, initializes repository configuration assets,  */
-#               and copies automation scripts into the workspace.    */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# DEPENDENCIES:                                                      */
-#               * Bash                                               */
-#               * mkdir                                              */
-#               * cp                                                 */
-#               * cat                                                */
-#               * touch                                              */
-#                                                                    */
-# LOCATION    : scripts/create_structure.sh                          */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-14  Nitish Singh     Initial Structure Template       */
-# 1.1  2026-04-16  Nitish Singh     Added Version Header             */
-# 1.2  2026-05-09  Nitish Singh     Added M2 Alignment and           */
-#                                    Explicit Versioning             */
-# 1.3  2026-05-09  Nitish Singh     Standardized Logging, Headers,   */
-#                                    and Cleanup Logic               */
-# 1.4  2026-05-30  Nitish Singh     Refactored to Infrastructure     */
-#                                    Metadata Standard               */
+# SYSTEM      : CaseConversionAPI Infrastructure
+# SUBSYSTEM   : Repository Bootstrap Framework
+# COMPONENT   : create_structure
+# VERSION     : 2.0
+#
+# DESCRIPTION : Generates the foundational monorepo directory
+#               hierarchy for the CaseConversionAPI platform.
+#
+#               Initializes native C++23 components, .NET 11 API
+#               layers, test infrastructure, automation scripts,
+#               and repository-level configuration assets.
+#
+# FEATURES    :
+#               * C++23 native project scaffolding
+#               * .NET 11 API workspace initialization
+#               * Native/.NET interoperability structure
+#               * C++ and .NET test infrastructure
+#               * Docker and platform automation layout
+#               * Root configuration and documentation
+#               * Safe, repeatable workspace initialization
+#
+# SIDE EFFECTS: Creates directories and missing boilerplate files.
+#               Existing source files and documentation are preserved.
+#
+# LICENSE     : Apache License, Version 2.0
+# AUTHOR      : Nitish Singh (nitishhsinghhh)
 #*********************************************************************/
 
-set -euo pipefail
+set -Eeuo pipefail
 
 #*********************************************************************/
-# Logging Utilities                                                  */
+# Configuration
+#*********************************************************************/
+
+ROOT="CaseConversionAPI"
+CXX_STANDARD=23
+DOTNET_FRAMEWORK="net11.0"
+
+#*********************************************************************/
+# Logging Utilities
 #*********************************************************************/
 
 RED='\033[0;31m'
@@ -67,12 +50,40 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-timestamp() { date +"%Y-%m-%d %H:%M:%S"; }
-log_info() { echo -e "${BLUE}[$(timestamp)] [INFO]${NC} $1"; }
-log_success() { echo -e "${GREEN}[$(timestamp)] [SUCCESS]${NC} $1"; }
+timestamp() {
+    date +"%Y-%m-%d %H:%M:%S"
+}
+
+log_info() {
+    printf "${BLUE}[%s] [INFO]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_success() {
+    printf "${GREEN}[%s] [SUCCESS]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_warn() {
+    printf "${YELLOW}[%s] [WARN]${NC} %s\n" "$(timestamp)" "$1"
+}
+
+log_error() {
+    printf "${RED}[%s] [ERROR]${NC} %s\n" "$(timestamp)" "$1" >&2
+}
 
 #*********************************************************************/
-# Dependency Validation                                              */
+# Error Handling
+#*********************************************************************/
+
+on_error() {
+    local exit_code=$?
+    log_error "Scaffolding failed at line ${BASH_LINENO[0]} (exit ${exit_code})."
+    exit "$exit_code"
+}
+
+trap on_error ERR
+
+#*********************************************************************/
+# Dependency Validation
 #*********************************************************************/
 
 check_dependency() {
@@ -80,103 +91,299 @@ check_dependency() {
 
     if ! command -v "$cmd" >/dev/null 2>&1; then
         log_error "Missing dependency: $cmd"
+        exit 1
+    fi
+}
 
-        case "$cmd" in
-            dotnet)
-                echo "Install .NET SDK: https://dotnet.microsoft.com/download"
-                ;;
-            cmake)
-                echo "Install CMake: https://cmake.org/download/"
-                ;;
-            git)
-                echo "Install Git: https://git-scm.com/downloads"
-                ;;
-        esac
+validate_dependencies() {
+    log_info "Validating development dependencies..."
 
+    local dependencies=(
+        bash
+        mkdir
+        cp
+        cat
+        touch
+        dotnet
+        cmake
+        git
+    )
+
+    for dependency in "${dependencies[@]}"; do
+        check_dependency "$dependency"
+    done
+
+    log_success "Required dependencies detected."
+}
+
+validate_dotnet_sdk() {
+    log_info "Checking .NET SDK 11..."
+
+    if ! dotnet --list-sdks | grep -q '^11\.'; then
+        log_error ".NET 11 SDK is required."
+        echo "Install: https://dotnet.microsoft.com/download/dotnet/11.0"
+        exit 1
+    fi
+
+    log_success ".NET 11 SDK detected."
+}
+
+validate_cmake() {
+    local version
+    version="$(cmake --version | head -n 1)"
+
+    log_success "CMake detected: $version"
+}
+
+validate_compiler() {
+    if command -v clang++ >/dev/null 2>&1; then
+        log_success "C++ compiler: $(clang++ --version | head -n 1)"
+    elif command -v g++ >/dev/null 2>&1; then
+        log_success "C++ compiler: $(g++ --version | head -n 1)"
+    else
+        log_error "No C++ compiler found. Install Clang or GCC."
         exit 1
     fi
 }
 
 #*********************************************************************/
-# 1. Root Initialization                                             */
+# Safe File Initialization
 #*********************************************************************/
 
-ROOT="CaseConversionAPI"
+create_file_if_missing() {
+    local file="$1"
 
-log_info "===== Building Project Workspace: $ROOT ====="
+    if [[ ! -e "$file" ]]; then
+        mkdir -p "$(dirname "$file")"
+        touch "$file"
+        log_success "Created: $file"
+    else
+        log_warn "Preserving existing file: $file"
+    fi
+}
 
-# Ensure we are running from a clean slate or appending safely
+#*********************************************************************/
+# 1. Dependency Validation
+#*********************************************************************/
+
+validate_dependencies
+validate_dotnet_sdk
+validate_cmake
+validate_compiler
+
+#*********************************************************************/
+# 2. Root Initialization
+#*********************************************************************/
+
+log_info "===== Initializing Workspace: $ROOT ====="
+
 mkdir -p "$ROOT"
 
 #*********************************************************************/
-# 2. Native Layer (C++) - Optimized for Interop                      */
+# 3. Native C++23 Layer
 #*********************************************************************/
 
-log_info "Creating C++ library structure..."
+log_info "Creating C++23 native engine structure..."
 
-mkdir -p "$ROOT/CppLib/include"
-mkdir -p "$ROOT/CppLib/src"
-mkdir -p "$ROOT/CppLib/Scripts"
+mkdir -p \
+    "$ROOT/CppLib/include" \
+    "$ROOT/CppLib/src" \
+    "$ROOT/CppLib/tests" \
+    "$ROOT/CppLib/Scripts" \
+    "$ROOT/CppLib/build"
 
-# Placeholder for the native orchestration script
-touch "$ROOT/CppLib/Scripts/run.sh"
+create_file_if_missing "$ROOT/CppLib/CMakeLists.txt"
+create_file_if_missing "$ROOT/CppLib/CMakeListsLocalApp.txt"
+
+# Native orchestration scripts
+for script in \
+    run-local-context.sh \
+    orchestrate-native.sh \
+    orchestrate-native-docker.sh
+do
+    create_file_if_missing "$ROOT/CppLib/Scripts/$script"
+done
+
+create_file_if_missing "$ROOT/CppLib/Scripts/Dockerfile"
 
 #*********************************************************************/
-# 3. API Layer (.NET 8.0+)                                           */
+# 4. Managed .NET 11 API Layer
 #*********************************************************************/
 
-log_info "Creating .NET API project structure..."
+log_info "Creating .NET 11 API structure..."
 
-mkdir -p "$ROOT/DotNetAPI/Controllers"
-mkdir -p "$ROOT/DotNetAPI/Models"
-mkdir -p "$ROOT/DotNetAPI/Services"
-mkdir -p "$ROOT/DotNetAPI/Middleware"
+mkdir -p \
+    "$ROOT/DotNetAPI/Controllers" \
+    "$ROOT/DotNetAPI/Models" \
+    "$ROOT/DotNetAPI/Services" \
+    "$ROOT/DotNetAPI/Middleware" \
+    "$ROOT/DotNetAPI/Configuration" \
+    "$ROOT/DotNetAPI/Properties"
 
-# Creating standardized .NET boilerplate placeholders
-cat <<EOF > "$ROOT/DotNetAPI/Program.cs"
-// CaseConversionAPI - Entry Point
-var builder = WebApplication.CreateBuilder(args);
-var app = builder.Build();
-app.Run();
+create_file_if_missing "$ROOT/DotNetAPI/DotNetAPI.csproj"
+create_file_if_missing "$ROOT/DotNetAPI/Program.cs"
+
+create_file_if_missing \
+    "$ROOT/DotNetAPI/Controllers/WordCaseController.cs"
+
+create_file_if_missing \
+    "$ROOT/DotNetAPI/Controllers/AuthController.cs"
+
+#*********************************************************************/
+# 5. Interoperability Layer
+#*********************************************************************/
+
+log_info "Creating native interoperability structure..."
+
+mkdir -p \
+    "$ROOT/Interop/include" \
+    "$ROOT/Interop/src" \
+    "$ROOT/lib"
+
+#*********************************************************************/
+# 6. Test Infrastructure
+#*********************************************************************/
+
+log_info "Creating test infrastructure..."
+
+mkdir -p \
+    "$ROOT/tests/CppTests" \
+    "$ROOT/tests/DotNetTests" \
+    "$ROOT/tests/IntegrationTests"
+
+create_file_if_missing "$ROOT/tests/README.md"
+
+#*********************************************************************/
+# 7. Infrastructure and Automation
+#*********************************************************************/
+
+log_info "Creating infrastructure directories..."
+
+mkdir -p \
+    "$ROOT/scripts" \
+    "$ROOT/docker" \
+    "$ROOT/.github/workflows" \
+    "$ROOT/docs" \
+    "$ROOT/config"
+
+create_file_if_missing "$ROOT/.gitignore"
+
+#*********************************************************************/
+# 8. Root CMake Configuration
+#*********************************************************************/
+
+log_info "Creating root CMake configuration..."
+
+if [[ ! -f "$ROOT/CMakeLists.txt" ]]; then
+    cat > "$ROOT/CMakeLists.txt" <<EOF
+cmake_minimum_required(VERSION 3.25)
+
+project(CaseConversionAPI
+    VERSION 1.0.0
+    LANGUAGES CXX
+)
+
+set(CMAKE_CXX_STANDARD ${CXX_STANDARD})
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_subdirectory(CppLib)
+EOF
+    log_success "Created root CMakeLists.txt"
+else
+    log_warn "Preserving existing root CMakeLists.txt"
+fi
+
+#*********************************************************************/
+# 9. .NET 11 Project Configuration
+#*********************************************************************/
+
+if [[ ! -s "$ROOT/DotNetAPI/DotNetAPI.csproj" ]]; then
+    cat > "$ROOT/DotNetAPI/DotNetAPI.csproj" <<EOF
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>${DOTNET_FRAMEWORK}</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
 EOF
 
-touch "$ROOT/DotNetAPI/DotNetAPI.csproj"
-touch "$ROOT/DotNetAPI/Controllers/WordCaseController.cs"
+    log_success "Created .NET 11 project configuration."
+fi
 
 #*********************************************************************/
-# 4. Interop, Tests & Infrastructure                                 */
+# 10. Root README
 #*********************************************************************/
-log_info "Creating Interop, Test, and DevOps directories..."
 
-# lib: for compiled .so/.dll binaries
-mkdir -p "$ROOT/lib"
+if [[ ! -f "$ROOT/README.md" ]]; then
+    cat > "$ROOT/README.md" <<EOF
+# CaseConversionAPI
 
-# tests: split by domain
-mkdir -p "$ROOT/tests/CppTests"
-mkdir -p "$ROOT/tests/DotNetTests"
+High-performance cross-platform Case Conversion API.
 
-# scripts: root-level automation
-mkdir -p "$ROOT/scripts"
+## Technology Stack
 
-#*********************************************************************/
-# 5. Root Configuration Files                                        */
-#*********************************************************************/
-log_info "Finalizing root configuration..."
+- **Native Engine:** C++23
+- **Managed API:** .NET 11
+- **Build System:** CMake
+- **Testing:** GoogleTest / .NET Test
+- **Interop:** P/Invoke
+- **Containerization:** Docker
 
-# Standard README
-cat <<EOF > "$ROOT/README.md"
-# $ROOT
+## Project Components
 
-High-performance Case Conversion API.
-- **Native**: C++17 Core Engine
-- **Managed**: .NET API Gateway
+- CppLib: Native conversion engine.
+- DotNetAPI: Managed REST API.
+- Interop: Native interoperability layer.
+- tests: Automated testing infrastructure.
+- scripts: Repository automation.
 EOF
 
-# Placeholder CMake for the root
-touch "$ROOT/CMakeLists.txt"
+    log_success "Created root README.md"
+else
+    log_warn "Preserving existing README.md"
+fi
 
-# Ensure the current script is correctly placed in the new structure
-cp "$0" "$ROOT/scripts/create_structure.sh" 2>/dev/null || true
+#*********************************************************************/
+# 11. Script Self-Installation
+#*********************************************************************/
 
-log_success "Scaffolding Complete for $ROOT"
-log_info "Next Steps: cd $ROOT && dotnet new sln"
+SCRIPT_SOURCE="${BASH_SOURCE[0]}"
+
+if [[ -f "$SCRIPT_SOURCE" ]]; then
+    TARGET_SCRIPT="$ROOT/scripts/create_structure.sh"
+
+    mkdir -p "$ROOT/scripts"
+
+    if [[ "$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)/$(basename "$SCRIPT_SOURCE")" != \
+          "$(cd "$(dirname "$TARGET_SCRIPT")" && pwd)/$(basename "$TARGET_SCRIPT")" ]]; then
+        cp "$SCRIPT_SOURCE" "$TARGET_SCRIPT"
+        chmod +x "$TARGET_SCRIPT"
+        log_success "Bootstrap script copied into workspace."
+    fi
+fi
+
+#*********************************************************************/
+# 12. Final Summary
+#*********************************************************************/
+
+log_success "=============================================="
+log_success "CaseConversionAPI Workspace Created"
+log_success "=============================================="
+
+log_info "Root           : $ROOT"
+log_info "C++ Standard   : C++${CXX_STANDARD}"
+log_info ".NET Framework : ${DOTNET_FRAMEWORK}"
+log_info "Build System   : CMake"
+log_info "Native Layer   : C++23"
+log_info "Managed Layer  : .NET 11"
+
+log_info "Next steps:"
+echo "  cd $ROOT"
+echo "  dotnet new sln"
+echo "  cmake -S . -B build"
+
+log_success "Scaffolding completed."
