@@ -1,78 +1,73 @@
+
 /**************************************************************************************************
  * File         : WordCaseController.cs
  *
  * Copyright    : (c) 2016–2026 Nitish Singh. All rights reserved.
  * License      : Licensed under the Apache License, Version 2.0 (the "License");
- *                you may not use this file except in compliance with the License.
- *                You may obtain a copy of the License at
  *
- *                http://www.apache.org/licenses/LICENSE-2.0
+ * Description  : REST API controllers exposing authentication and high-performance string
+ *                case conversion operations. Integrates native C++ execution with
+ *                managed ASP.NET Core infrastructure.
  *
- *                Unless required by applicable law or agreed to in writing, software
- *                distributed under the License is distributed on an "AS IS" BASIS,
- *                WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *                See the License for the specific language governing permissions and
- *                limitations under the License.
- *
- * Description  : REST API controllers exposing authentication and high-performance string 
- *                case conversion operations. Integrates unmanaged execution architectures 
- *                with managed .NET infrastructure components.
- *
- * Author       : Nitish Singh <me.singhnitish@yandex.com>
+ * Author       : Nitish Singh
  *
  * Revision History:
  * ------------------------------------------------------------------------------------------------
- * Version     Date           Author           Description
+ * Version     Date           Description
  * ------------------------------------------------------------------------------------------------
- * 1.0         2026-04-11     Nitish Singh     Initial implementation of web API controllers.
- * 1.1         2026-04-19     Nitish Singh     Engineered parallel batch endpoint utilizing async
- *                                             orchestration designed for Apple M2 core topologies.
- * 1.2         2026-04-20     Nitish Singh     Consolidated routing structures, resolved compilation 
- *                                             failures CS0111 and CS0117, and pruned dead execution 
- *                                             branches.
+ * 1.0         2026-04-11     Initial implementation.
+ * 1.1         2026-04-19     Added parallel batch conversion.
+ * 1.2         2026-04-20     Consolidated routing and validation.
+ * 1.3         2026-12-15     Removed duplicate validation, improved cancellation handling,
+ *                            standardized error responses and batch payload validation.
  **************************************************************************************************/
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+
 using StringConversionAPI.Models;
 using StringConversionAPI.Services;
 
 namespace StringConversionAPI.Controllers
 {
     /// <summary>
-    /// Represents the request payload utilized during identity validation.
+    /// Represents the authentication request payload.
     /// </summary>
-    /// <param name="Username">The identity username claim string value.</param>
-    /// <param name="Password">The plain-text authentication matching credential.</param>
-    public sealed record LoginRequest(string Username, string Password);
+    /// <param name="Username">Username supplied by the client.</param>
+    /// <param name="Password">Password supplied by the client.</param>
+    public sealed record LoginRequest(
+        string Username,
+        string Password);
 
     /// <summary>
-    /// Defines data parameters expected for incoming parallel array processing requests.
+    /// Defines the request payload for batch string conversion.
     /// </summary>
     public sealed class BatchRequest
     {
         /// <summary>
-        /// Gets or sets the collection of individual text items to process concurrently.
+        /// Gets or sets the collection of strings to process.
         /// </summary>
-        public IEnumerable<string> Texts { get; set; } = new List<string>();
+        public IEnumerable<string> Texts { get; set; } =
+            new List<string>();
 
         /// <summary>
-        /// Gets or sets the transformation routine routine index matching unmanaged engine structures.
+        /// Gets or sets the conversion algorithm identifier.
         /// </summary>
         public int Choice { get; set; }
-
     }
 
     /// <summary>
-    /// Exposes authentication routes used to provision tokens verifying outbound client identities.
+    /// Exposes authentication endpoints.
     /// </summary>
     [ApiController]
     [Route("api/[controller]")]
@@ -82,42 +77,53 @@ namespace StringConversionAPI.Controllers
         private readonly ITokenService _tokenService;
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="AuthController"/> class.
+        /// Initializes the authentication controller.
         /// </summary>
-        /// <param name="tokenService">The identity token handling service instance.</param>
         public AuthController(ITokenService tokenService)
         {
-            _tokenService = tokenService ?? throw new ArgumentNullException(nameof(tokenService));
+            _tokenService = tokenService
+                ?? throw new ArgumentNullException(nameof(tokenService));
         }
 
         /// <summary>
-        /// Validates authorization metadata and generates an identity context bearer string.
+        /// Validates credentials and generates a bearer token.
         /// </summary>
-        /// <param name="request">The target identity request payload.</param>
-        /// <returns>An <see cref="IActionResult"/> containing a validated token block or unauthorized markers.</returns>
         [HttpPost("login")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status401Unauthorized)]
         public IActionResult Login([FromBody] LoginRequest request)
         {
-            if (request == null)
+            if (request is null)
             {
-                return BadRequest(new { Message = "The login payload structure cannot be parsed as a valid model." });
+                return BadRequest(new
+                {
+                    code = "INVALID_REQUEST",
+                    message = "Login request cannot be null."
+                });
             }
 
-            // Standard credential screening setup for base-line operational testing
-            if (request.Username == "admin" && request.Password == "password")
+            // Development-only credentials.
+            // Replace with a secure identity provider before production.
+            if (request.Username == "admin" &&
+                request.Password == "password")
             {
-                string token = _tokenService.GenerateToken(request.Username, new[] { "Admin", "User" });
+                string token = _tokenService.GenerateToken(
+                    request.Username,
+                    new[] { "Admin", "User" });
+
                 return Ok(new { Token = token });
             }
 
-            return Unauthorized(new { Message = "Invalid authentication credentials supplied." });
+            return Unauthorized(new
+            {
+                code = "INVALID_CREDENTIALS",
+                message = "Invalid authentication credentials supplied."
+            });
         }
     }
 
     /// <summary>
-    /// Exposes entry boundaries for handling unmanaged string mutation pipelines.
+    /// Exposes endpoints for native C++ string conversion.
     /// </summary>
     [ApiController]
     [Route("api/[controller]")]
@@ -125,298 +131,451 @@ namespace StringConversionAPI.Controllers
     [Produces("application/json")]
     public sealed class WordCaseController : ControllerBase
     {
+        #region Constants
+
+        private const long MaxPayloadBytes = 5L * 1024 * 1024;
+
+        private const int MinimumChoice = 1;
+
+        private const int MaximumChoice = 13;
+
+        private const string NativeOverflowError =
+            "ERROR_BUFFER_OVERFLOW_LIMIT_5MB";
+
+        private const string NativeInvalidChoiceError =
+            "ERROR_INVALID_CONVERSION_CHOICE";
+
+        private const string NativeNegativeChoiceError =
+            "ERROR_NEGATIVE_CONVERSION_CHOICE";
+
+        #endregion
+
+        #region Dependencies
+
         private readonly ProcessStringService _service;
 
-        /// <summary>
-        /// Initializes a new instance of the <see cref="WordCaseController"/> class.
-        /// </summary>
-        /// <param name="service">The business service broker handling platform interop layers.</param>
-        public WordCaseController(ProcessStringService service)
-        {
-            _service = service ?? throw new ArgumentNullException(nameof(service));
-        }
+        #endregion
+
+        #region Constructor
 
         /// <summary>
-        /// Transforms a single input sequence through synchronous unmanaged compilation frames.
+        /// Initializes the word conversion controller.
         /// </summary>
-        /// <param name="request">The data structure containing the text string and strategy identifier.</param>
-        /// <returns>A structured response carrying the mutation payload.</returns>
+        public WordCaseController(ProcessStringService service)
+        {
+            _service = service
+                ?? throw new ArgumentNullException(nameof(service));
+        }
+
+        #endregion
+
+        #region Single Conversion
+
+        /// <summary>
+        /// Converts a single text payload using the native C++ engine.
+        /// </summary>
         [HttpPost("convert")]
         [ProducesResponseType(typeof(ConvertResponse), StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
         [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+        [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
         public IActionResult Convert([FromBody] ConvertRequest request)
         {
-            if (request == null)
+            if (request is null)
             {
-                return BadRequest("The incoming conversion request structural instance cannot be null.");
+                return BadRequest(new
+                {
+                    code = "INVALID_REQUEST",
+                    message = "Conversion request cannot be null."
+                });
+            }
+
+            IActionResult? validationError = ValidateChoice(
+                request.Choice);
+
+            if (validationError is not null)
+            {
+                return validationError;
             }
 
             if (string.IsNullOrWhiteSpace(request.Text))
             {
-                return ValidationProblem(
-                    new ValidationProblemDetails(
-                        new Dictionary<string, string[]>
-                        {
-                            [nameof(request.Text)] =
-                                new[] { "Text is required and cannot contain only whitespace." }
-                        })
-                    {
-                        Status = StatusCodes.Status400BadRequest,
-                        Title = "One or more request fields are invalid."
-                    });
+                return CreateValidationProblem(
+                    nameof(request.Text),
+                    "Text is required and cannot contain only whitespace.");
             }
 
-            if (request.Choice < 1 || request.Choice > 13)
+            int byteCount = Encoding.UTF8.GetByteCount(request.Text);
+
+            if (byteCount > MaxPayloadBytes)
             {
-                return BadRequest(new
-                {
-                    code = "INVALID_CHOICE",
-                    message = "Choice must be an integer between 1 and 13."
-                });
+                return CreatePayloadTooLargeResponse(
+                    "Text exceeds the 5 MiB native input limit.");
             }
 
-            if (Encoding.UTF8.GetByteCount(request.Text) > 5 * 1024 * 1024)
+            IActionResult? modelValidationError =
+                ValidateModel(request);
+
+            if (modelValidationError is not null)
             {
-                return StatusCode(
-                    StatusCodes.Status413PayloadTooLarge,
-                    new
-                    {
-                        code = "PAYLOAD_TOO_LARGE",
-                        message = "Text exceeds the 5 MiB native input limit."
-                    });
-            }
-
-            var validationResults = new List<ValidationResult>();
-            if (!Validator.TryValidateObject(
-                    request,
-                    new ValidationContext(request),
-                    validationResults,
-                    validateAllProperties: true))
-            {
-                var errors = validationResults
-                    .GroupBy(result => result.MemberNames.FirstOrDefault() ?? "request")
-                    .ToDictionary(
-                        group => group.Key,
-                        group => group.Select(result => result.ErrorMessage ?? "Invalid value.")
-                            .ToArray());
-
-                if (request.Text != null &&
-                    Encoding.UTF8.GetByteCount(request.Text) > 5 * 1024 * 1024)
-                {
-                    return StatusCode(
-                        StatusCodes.Status413PayloadTooLarge,
-                        new
-                        {
-                            code = "PAYLOAD_TOO_LARGE",
-                            message = "Text exceeds the 5 MiB native input limit."
-                        });
-                }
-
-                return ValidationProblem(
-                    new ValidationProblemDetails(errors)
-                    {
-                        Status = StatusCodes.Status400BadRequest,
-                        Title = "One or more request fields are invalid."
-                    });
+                return modelValidationError;
             }
 
             try
             {
-                // Process across the unmanaged barrier interface routine
-                string result = _service.Convert(request.Text!, request.Choice);
+                string result = _service.Convert(
+                    request.Text,
+                    request.Choice);
 
-                if (string.Equals(result, "ERROR_BUFFER_OVERFLOW_LIMIT_5MB", StringComparison.Ordinal))
-                {
-                    return StatusCode(
-                        StatusCodes.Status413PayloadTooLarge,
-                        new
-                        {
-                            code = "PAYLOAD_TOO_LARGE",
-                            message = "Text exceeds the 5 MiB native input limit."
-                        });
-                }
-
-                if (string.Equals(result, "ERROR_INVALID_CONVERSION_CHOICE", StringComparison.Ordinal) ||
-                    string.Equals(result, "ERROR_NEGATIVE_CONVERSION_CHOICE", StringComparison.Ordinal))
-                {
-                    return BadRequest(new
-                    {
-                        code = "INVALID_CHOICE",
-                        message = "Choice must be an integer between 1 and 13."
-                    });
-                }
-
-                if (result is "ERROR_NULL_INPUT" or "ERROR_ENGINE_RETURNED_NULL" or
-                    "ERROR_INTERNAL_EXCEPTION" or "FATAL_ALLOCATION_FAILURE")
-                {
-                    return StatusCode(
-                        StatusCodes.Status500InternalServerError,
-                        new
-                        {
-                            code = "NATIVE_PROCESSING_ERROR",
-                            message = "The native conversion engine could not process the request."
-                        });
-                }
-
-                return Ok(new ConvertResponse
-                {
-                    Input = request.Text,
-                    Choice = request.Choice,
-                    ConvertedText = result ?? string.Empty
-                });
+                return MapNativeResult(
+                    request.Text,
+                    request.Choice,
+                    result);
             }
-            catch (NativeCircuitOpenException ex)
+            catch (NativeCircuitOpenException exception)
             {
-                Response.Headers.RetryAfter =
-                    Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds)).ToString();
+                return CreateCircuitOpenResponse(exception);
+            }
+            catch (Exception exception)
+                when (exception is not OperationCanceledException)
+            {
+                Debug.WriteLine(
+                    $"Unexpected conversion pipeline error: {exception}");
+
                 return StatusCode(
-                    StatusCodes.Status503ServiceUnavailable,
-                    new ProblemDetails
+                    StatusCodes.Status500InternalServerError,
+                    new
                     {
-                        Status = StatusCodes.Status503ServiceUnavailable,
-                        Title = "Native Service Unavailable",
-                        Detail = ex.Message,
-                        Instance = HttpContext.Request.Path,
-                        Extensions =
-                        {
-                            ["retryAfterSeconds"] =
-                                Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds))
-                        }
+                        code = "CONVERSION_PIPELINE_ERROR",
+                        message =
+                            "An unexpected error interrupted conversion processing."
                     });
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"Unexpected conversion pipeline runtime error occurred: {ex}");
-                return StatusCode(StatusCodes.Status500InternalServerError, "An unexpected anomaly interrupted core conversion processing steps.");
             }
         }
 
+        #endregion
+
+        #region Batch Conversion
+
         /// <summary>
-        /// Orchestrates concurrent conversions for an array of payloads, optimizing performance on specific CPU layouts.
+        /// Converts multiple strings using parallel native execution.
+        /// Preserves the original input ordering.
         /// </summary>
-        /// <param name="request">The request payload containing multiple target items.</param>
-        /// <returns>An ordered collection listing processed transformations.</returns>
         [HttpPost("convert-batch")]
         [ProducesResponseType(typeof(IEnumerable<string>), StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
         [ProducesResponseType(StatusCodes.Status500InternalServerError)]
-        public async Task<IActionResult> ConvertBatchAsync([FromBody] BatchRequest request)
+        [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+        public async Task<IActionResult> ConvertBatchAsync(
+            [FromBody] BatchRequest request,
+            CancellationToken cancellationToken)
         {
-            if (request == null || request.Texts == null)
-            {
-                return BadRequest("The batch conversion structural payload or input sequence context cannot be null values.");
-            }
-
-            if (request.Choice < 1 || request.Choice > 13)
+            if (request is null)
             {
                 return BadRequest(new
                 {
-                    code = "INVALID_CHOICE",
-                    message = "Choice must be an integer between 1 and 13."
+                    code = "INVALID_REQUEST",
+                    message = "Batch request cannot be null."
                 });
             }
 
-            var batchTexts = request.Texts.ToList();
-            long batchBytes = 0;
+            IActionResult? validationError = ValidateChoice(
+                request.Choice);
+
+            if (validationError is not null)
+            {
+                return validationError;
+            }
+
+            if (request.Texts is null)
+            {
+                return BadRequest(new
+                {
+                    code = "INVALID_BATCH",
+                    message = "Batch text collection cannot be null."
+                });
+            }
+
+            // Materialize the collection once.
+            // This prevents repeated enumeration of deferred sequences.
+            List<string> batchTexts = request.Texts.ToList();
+
+            if (batchTexts.Count == 0)
+            {
+                return BadRequest(new
+                {
+                    code = "EMPTY_BATCH",
+                    message = "At least one text item is required."
+                });
+            }
+
+            long totalBytes = 0;
 
             for (int index = 0; index < batchTexts.Count; index++)
             {
-                string? batchText = batchTexts[index];
-                if (string.IsNullOrWhiteSpace(batchText))
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string? text = batchTexts[index];
+
+                if (string.IsNullOrWhiteSpace(text))
                 {
-                    return ValidationProblem(
-                        new ValidationProblemDetails(
-                            new Dictionary<string, string[]>
-                            {
-                                [$"{nameof(request.Texts)}[{index}]"] =
-                                    new[] { "Batch text is required and cannot contain only whitespace." }
-                            })
-                        {
-                            Status = StatusCodes.Status400BadRequest,
-                            Title = "One or more batch fields are invalid."
-                        });
+                    return CreateValidationProblem(
+                        $"{nameof(request.Texts)}[{index}]",
+                        "Batch text is required and cannot contain only whitespace.");
                 }
 
-                batchBytes += Encoding.UTF8.GetByteCount(batchText);
-            }
+                totalBytes += Encoding.UTF8.GetByteCount(text);
 
-            if (batchBytes > 5 * 1024 * 1024)
-            {
-                return StatusCode(
-                    StatusCodes.Status413PayloadTooLarge,
-                    new
-                    {
-                        code = "PAYLOAD_TOO_LARGE",
-                        message = "The cumulative batch payload exceeds the 5 MiB limit."
-                    });
-            }
-
-            var validationResults = new List<ValidationResult>();
-            if (!Validator.TryValidateObject(
-                    request,
-                    new ValidationContext(request),
-                    validationResults,
-                    validateAllProperties: true))
-            {
-                var errors = validationResults
-                    .GroupBy(result => result.MemberNames.FirstOrDefault() ?? "request")
-                    .ToDictionary(
-                        group => group.Key,
-                        group => group.Select(result => result.ErrorMessage ?? "Invalid value.")
-                            .ToArray());
-
-                long totalBytes = request.Texts
-                    .Where(text => text != null)
-                    .Sum(text => (long)Encoding.UTF8.GetByteCount(text!));
-
-                if (totalBytes > 5 * 1024 * 1024)
+                if (totalBytes > MaxPayloadBytes)
                 {
-                    return StatusCode(
-                        StatusCodes.Status413PayloadTooLarge,
-                        new
-                        {
-                            code = "PAYLOAD_TOO_LARGE",
-                            message = "The cumulative batch payload exceeds the 5 MiB limit."
-                        });
+                    return CreatePayloadTooLargeResponse(
+                        "The cumulative batch payload exceeds the 5 MiB limit.");
                 }
+            }
 
-                return ValidationProblem(
-                    new ValidationProblemDetails(errors)
-                    {
-                        Status = StatusCodes.Status400BadRequest,
-                        Title = "One or more batch fields are invalid."
-                    });
+            IActionResult? modelValidationError =
+                ValidateModel(request);
+
+            if (modelValidationError is not null)
+            {
+                return modelValidationError;
             }
 
             try
             {
-                // Delegate downstream to the underlying parallelization management framework
-                IEnumerable<string> results = await _service.ConvertBatchAsync(request.Texts, request.Choice);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                // WaitAsync cancels the HTTP request's wait.
+                // The underlying native batch operation requires its own
+                // CancellationToken support for cooperative cancellation.
+                IEnumerable<string> results =
+                    await _service.ConvertBatchAsync(
+                        batchTexts,
+                        request.Choice)
+                    .WaitAsync(cancellationToken);
+
                 return Ok(results);
             }
-            catch (ArgumentException ex)
+            catch (ArgumentException exception)
             {
-                // Catch payload security size violations emitted during initial structural calculation steps
-                return BadRequest(ex.Message);
+                return BadRequest(new
+                {
+                    code = "INVALID_BATCH",
+                    message = exception.Message
+                });
             }
-            catch (NativeCircuitOpenException ex)
+            catch (NativeCircuitOpenException exception)
             {
-                Response.Headers.RetryAfter =
-                    Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds)).ToString();
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails
+                return CreateCircuitOpenResponse(exception);
+            }
+            catch (Exception exception)
+                when (exception is not OperationCanceledException)
+            {
+                Debug.WriteLine(
+                    $"Unexpected batch conversion pipeline error: {exception}");
+
+                return StatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    new
+                    {
+                        code = "BATCH_CONVERSION_ERROR",
+                        message =
+                            "An unexpected error interrupted batch processing."
+                    });
+            }
+        }
+
+        #endregion
+
+        #region Validation Helpers
+
+        /// <summary>
+        /// Validates the conversion algorithm identifier.
+        /// </summary>
+        private IActionResult? ValidateChoice(int choice)
+        {
+            if (choice < MinimumChoice || choice > MaximumChoice)
+            {
+                return BadRequest(new
+                {
+                    code = "INVALID_CHOICE",
+                    message =
+                        $"Choice must be an integer between " +
+                        $"{MinimumChoice} and {MaximumChoice}."
+                });
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Executes data annotation validation.
+        /// </summary>
+        private IActionResult? ValidateModel(object model)
+        {
+            var validationResults = new List<ValidationResult>();
+
+            bool isValid = Validator.TryValidateObject(
+                model,
+                new ValidationContext(model),
+                validationResults,
+                validateAllProperties: true);
+
+            if (isValid)
+            {
+                return null;
+            }
+
+            Dictionary<string, string[]> errors = validationResults
+                .GroupBy(
+                    result =>
+                        result.MemberNames.FirstOrDefault() ?? "request")
+                .ToDictionary(
+                    group => group.Key,
+                    group => group
+                        .Select(
+                            result =>
+                                result.ErrorMessage ?? "Invalid value.")
+                        .ToArray());
+
+            return ValidationProblem(
+                new ValidationProblemDetails(errors)
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Title = "One or more request fields are invalid."
+                });
+        }
+
+        /// <summary>
+        /// Creates a standardized validation response.
+        /// </summary>
+        private IActionResult CreateValidationProblem(
+            string field,
+            string message)
+        {
+            return ValidationProblem(
+                new ValidationProblemDetails(
+                    new Dictionary<string, string[]>
+                    {
+                        [field] = new[] { message }
+                    })
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Title = "One or more request fields are invalid."
+                });
+        }
+
+        #endregion
+
+        #region Native Result Mapping
+
+        /// <summary>
+        /// Maps native processing results to HTTP responses.
+        /// </summary>
+        private IActionResult MapNativeResult(
+            string input,
+            int choice,
+            string result)
+        {
+            if (string.Equals(
+                result,
+                NativeOverflowError,
+                StringComparison.Ordinal))
+            {
+                return CreatePayloadTooLargeResponse(
+                    "Text exceeds the 5 MiB native input limit.");
+            }
+
+            if (string.Equals(
+                    result,
+                    NativeInvalidChoiceError,
+                    StringComparison.Ordinal) ||
+                string.Equals(
+                    result,
+                    NativeNegativeChoiceError,
+                    StringComparison.Ordinal))
+            {
+                return BadRequest(new
+                {
+                    code = "INVALID_CHOICE",
+                    message = "The native engine rejected the conversion choice."
+                });
+            }
+
+            if (result is
+                "ERROR_NULL_INPUT" or
+                "ERROR_ENGINE_RETURNED_NULL" or
+                "ERROR_INTERNAL_EXCEPTION" or
+                "FATAL_ALLOCATION_FAILURE")
+            {
+                return StatusCode(
+                    StatusCodes.Status500InternalServerError,
+                    new
+                    {
+                        code = "NATIVE_PROCESSING_ERROR",
+                        message =
+                            "The native conversion engine could not process the request."
+                    });
+            }
+
+            return Ok(new ConvertResponse
+            {
+                Input = input,
+                Choice = choice,
+                ConvertedText = result ?? string.Empty
+            });
+        }
+
+        #endregion
+
+        #region Error Responses
+
+        /// <summary>
+        /// Creates a standardized payload-too-large response.
+        /// </summary>
+        private IActionResult CreatePayloadTooLargeResponse(
+            string message)
+        {
+            return StatusCode(
+                StatusCodes.Status413PayloadTooLarge,
+                new
+                {
+                    code = "PAYLOAD_TOO_LARGE",
+                    message
+                });
+        }
+
+        /// <summary>
+        /// Creates a standardized native circuit-breaker response.
+        /// </summary>
+        private IActionResult CreateCircuitOpenResponse(
+            NativeCircuitOpenException exception)
+        {
+            int retryAfterSeconds = Math.Max(
+                1,
+                (int)Math.Ceiling(
+                    exception.RetryAfter.TotalSeconds));
+
+            Response.Headers.RetryAfter =
+                retryAfterSeconds.ToString();
+
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new ProblemDetails
                 {
                     Status = StatusCodes.Status503ServiceUnavailable,
                     Title = "Native Service Unavailable",
-                    Detail = ex.Message,
-                    Instance = HttpContext.Request.Path
+                    Detail = exception.Message,
+                    Instance = HttpContext.Request.Path,
+                    Extensions =
+                    {
+                        ["retryAfterSeconds"] = retryAfterSeconds
+                    }
                 });
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"Unexpected parallel engine batch anomaly intercepted: {ex}");
-                return StatusCode(StatusCodes.Status500InternalServerError, "Internal parallel pipeline task orchestration error.");
-            }
         }
+
+        #endregion
     }
 }

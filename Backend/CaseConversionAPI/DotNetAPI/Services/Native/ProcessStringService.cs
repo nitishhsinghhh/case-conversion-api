@@ -1,46 +1,30 @@
+
 /**************************************************************************************************
- * File         : NativeLibraryLoader.cs
+ * File         : ProcessStringService.cs
  *
  * Copyright    : (c) 2016–2026 Nitish Singh. All rights reserved.
- * License      : Licensed under the Apache License, Version 2.0 (the "License");
- *                you may not use this file except in compliance with the License.
- *                You may obtain a copy of the License at
+ * License      : Apache License, Version 2.0
  *
- *                http://www.apache.org/licenses/LICENSE-2.0
+ * Description  : Thread-safe managed-to-native C++ interop service.
+ *                Provides cross-platform native library loading, retry with exponential backoff,
+ *                circuit breaker integration, parallel batch processing, OpenTelemetry
+ *                instrumentation, and deterministic native resource cleanup.
  *
- *                Unless required by applicable law or agreed to in writing, software
- *                distributed under the License is distributed on an "AS IS" BASIS,
- *                WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *                See the License for the specific language governing permissions and
- *                limitations under the License.
- *
- * Description  : Singleton-native library lifecycle manager providing cached loading,
- *                retry with exponential backoff, circuit breaker protection, and
- *                runtime health validation for unmanaged DLL/SO/DYLIB dependencies.
- *
- * Author       : Nitish Singh <me.singhnitish@yandex.com>
+ * Author       : Nitish Singh
  *
  * Revision History:
  * ------------------------------------------------------------------------------------------------
- * Version     Date           Author           Description
+ * Version     Date           Description
  * ------------------------------------------------------------------------------------------------
- * 1.0         2026-04-11     Nitish Singh     Initial implementation of native interop layer using P/Invoke.
- * 1.1         2026-04-13     Nitish Singh     Introduced explicit unmanaged memory safety architecture via
- *                                             the Callee-Allocates, Caller-Frees pattern and IDisposable.
- * 1.2         2026-04-18     Nitish Singh     Integrated OpenTelemetry ActivitySource instrumentation and
- *                                             distributed tracing traceId contextual propagation across
- *                                             runtime boundaries.
- * 1.3         2026-04-19     Nitish Singh     Engineered Apple M2 P-Core targeted parallel batch processing
- *                                             routines.
- * 1.4         2026-04-19     Nitish Singh     Hardened concurrency using pre-allocated collections and
- *                                             added systemic aggregate unmanaged memory heap exhaustion guards.
- * 1.5         2026-05-05     Nitish Singh     Resolved data truncation bug by fixing multi-byte UTF-8
- *                                             ByteCount mismatches and refactored parallel orchestration
- *                                             routines for strict element order preservation.
- * 1.6         2026-05-30     Nitish Singh     Introduced NativeLibraryLoader singleton with caching,
- *                                             retry with exponential backoff, circuit breaker protection,
- *                                             and runtime health validation for robust native dependency
- *                                             lifecycle management across cross-platform deployments.
+ * 1.0         2026-04-11     Initial native interop implementation.
+ * 1.1         2026-04-13     Added explicit unmanaged memory ownership.
+ * 1.2         2026-04-18     Added OpenTelemetry instrumentation.
+ * 1.3         2026-04-19     Added parallel batch processing.
+ * 1.4         2026-04-19     Added native memory safety limits.
+ * 1.5         2026-05-05     Corrected UTF-8 byte-count handling.
+ * 1.6         2026-05-30     Added retry and circuit breaker integration.
+ * 1.7         2026-12-15     Hardened native library lifetime, constructor rollback,
+ *                            concurrent disposal, and parallel execution.
  **************************************************************************************************/
 
 using System;
@@ -49,36 +33,50 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace StringConversionAPI.Services
 {
     /// <summary>
-    /// Provides low-latency, hardware-optimized orchestration between the managed .NET runtime and 
-    /// the unmanaged native C++ execution layer. Implements automated garbage collection disposal patterns 
-    /// for native system descriptors and locks parallel work to specific performance-core limits.
+    /// Provides thread-safe orchestration between the managed .NET runtime
+    /// and the unmanaged native C++ string processing engine.
+    ///
+    /// Supports concurrent native execution while ensuring that the native
+    /// library remains loaded until all active calls have completed.
     /// </summary>
-    public class ProcessStringService : IDisposable
+    public sealed class ProcessStringService : IDisposable
     {
-        #region Performance & Security Constants
+        #region Performance and Security Constants
 
         /// <summary>
-        /// Defines the optimum physical execution width targeting specific hardware architectures (e.g., Apple M2 Performance Cores) 
-        /// to maximize Instruction Per Cycle (IPC) throughput while minimizing cache thrashing.
+        /// Maximum concurrent native batch operations.
         /// </summary>
         private const int MaxNativeParallelism = 4;
 
         /// <summary>
-        /// Defines the rigid maximum allocation threshold (5 MB in bytes) allowed for aggregate processing payloads 
-        /// to mitigate systemic unmanaged out-of-memory vulnerabilities or host container crash vectors.
+        /// Maximum aggregate batch payload size in bytes.
         /// </summary>
-        private const long MaxBatchPayloadBytes = 5 * 1024 * 1024;
+        private const long MaxBatchPayloadBytes = 5L * 1024 * 1024;
+
+        /// <summary>
+        /// Maximum number of native library loading attempts.
+        /// </summary>
+        private const int MaxLoadRetries = 3;
+
+        /// <summary>
+        /// Initial retry delay in milliseconds.
+        /// </summary>
+        private const int InitialRetryDelayMilliseconds = 50;
 
         #endregion
 
-        #region Native Function Pointers & Delegates
+        #region Native Delegates
 
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+        [UnmanagedFunctionPointer(
+            CallingConvention.Cdecl,
+            CharSet = CharSet.Ansi)]
         private delegate IntPtr ProcessStringDelegate(
             [MarshalAs(UnmanagedType.LPUTF8Str)] string input,
             int len,
@@ -86,90 +84,115 @@ namespace StringConversionAPI.Services
             [MarshalAs(UnmanagedType.LPUTF8Str)] string traceId);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate void FreeStringDelegate(IntPtr ptr);
+        private delegate void FreeStringDelegate(IntPtr pointer);
 
         #endregion
 
         #region Private Fields
 
         private readonly ProcessStringDelegate _processString;
+
         private readonly FreeStringDelegate _freeStringDelegate;
+
         private readonly IntPtr _libraryHandle;
+
         private readonly NativeCircuitBreaker _nativeCircuitBreaker = new();
+
+        /// <summary>
+        /// Allows concurrent conversions while preventing native library
+        /// unloading until all active conversions have completed.
+        /// </summary>
+        private readonly ReaderWriterLockSlim _lifecycleLock =
+            new(LockRecursionPolicy.NoRecursion);
+
         private bool _disposed;
 
-        private static readonly ActivitySource _activitySource = new("CaseConversion.Engine");
+        private static readonly ActivitySource _activitySource =
+            new("CaseConversion.Engine");
 
         #endregion
 
-        #region Constructors / Finalizers
+        #region Constructor and Finalizer
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="ProcessStringService"/> class.
-        /// Dynamically resolves and links OS-specific binary dependencies at application runtime.
+        /// Initializes the native processing service.
+        /// Loads the platform-specific native library and resolves its exports.
         /// </summary>
-        /// <exception cref="PlatformNotSupportedException">Thrown when operating on unmapped OS environments.</exception>
-        /// <exception cref="DllNotFoundException">Thrown when the target unmanaged module cannot be resolved within path scopes.</exception>
+        /// <exception cref="PlatformNotSupportedException">
+        /// The operating system is not supported.
+        /// </exception>
+        /// <exception cref="DllNotFoundException">
+        /// The native library cannot be loaded.
+        /// </exception>
         public ProcessStringService()
         {
-            string[] candidates;
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                candidates = new[] { "ProcessStringDLL.dll", "libProcessStringDLL.dll" };
-            }
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-            {
-                candidates = new[] { "libProcessStringDLL.so", "ProcessStringDLL.so" };
-            }
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            {
-                candidates = new[] { "libProcessStringDLL.dylib", "ProcessStringDLL.dylib" };
-            }
-            else
-            {
-                throw new PlatformNotSupportedException("The executing operating system platform is not supported.");
-            }
+            string[] candidates = GetLibraryCandidates();
 
             Exception? loadException = null;
-            IntPtr fullHandle = IntPtr.Zero;
-            string fullPath = string.Empty;
+            IntPtr loadedHandle = IntPtr.Zero;
 
             foreach (string candidate in candidates)
             {
-                fullPath = Path.Combine(AppContext.BaseDirectory, candidate);
+                string fullPath = Path.Combine(
+                    AppContext.BaseDirectory,
+                    candidate);
+
                 try
                 {
-                    fullHandle = LoadLibraryWithRetry(fullPath);
-                    if (fullHandle != IntPtr.Zero)
+                    loadedHandle = LoadLibraryWithRetry(fullPath);
+
+                    if (loadedHandle != IntPtr.Zero)
                     {
                         break;
                     }
                 }
-                catch (DllNotFoundException ex)
+                catch (DllNotFoundException exception)
                 {
-                    loadException = ex;
+                    loadException = exception;
                 }
             }
 
-            if (fullHandle == IntPtr.Zero)
+            if (loadedHandle == IntPtr.Zero)
             {
                 throw new DllNotFoundException(
-                    $"Failed to locate a supported ProcessStringDLL native library in {AppContext.BaseDirectory}.",
+                    $"Unable to load ProcessStringDLL from " +
+                    $"{AppContext.BaseDirectory}.",
                     loadException);
             }
 
-            _libraryHandle = fullHandle;
+            try
+            {
+                IntPtr processAddress = NativeLibrary.GetExport(
+                    loadedHandle,
+                    "processStringDLL");
 
-            IntPtr procAddr = NativeLibrary.GetExport(_libraryHandle, "processStringDLL");
-            IntPtr freeProcAddr = NativeLibrary.GetExport(_libraryHandle, "freeString");
+                IntPtr freeAddress = NativeLibrary.GetExport(
+                    loadedHandle,
+                    "freeString");
 
-            _processString = Marshal.GetDelegateForFunctionPointer<ProcessStringDelegate>(procAddr);
-            _freeStringDelegate = Marshal.GetDelegateForFunctionPointer<FreeStringDelegate>(freeProcAddr);
+                ProcessStringDelegate processDelegate =
+                    Marshal.GetDelegateForFunctionPointer<ProcessStringDelegate>(
+                        processAddress);
+
+                FreeStringDelegate freeDelegate =
+                    Marshal.GetDelegateForFunctionPointer<FreeStringDelegate>(
+                        freeAddress);
+
+                // Publish the native resources only after initialization succeeds.
+                _processString = processDelegate;
+                _freeStringDelegate = freeDelegate;
+                _libraryHandle = loadedHandle;
+            }
+            catch
+            {
+                // Roll back native library acquisition if initialization fails.
+                NativeLibrary.Free(loadedHandle);
+                throw;
+            }
         }
 
         /// <summary>
-        /// Finalizes an instance of the <see cref="ProcessStringService"/> class.
-        /// Acts as a safety net fallback to guarantee that unmanaged system handles are reclaimed.
+        /// Finalization fallback for native library cleanup.
         /// </summary>
         ~ProcessStringService()
         {
@@ -178,156 +201,262 @@ namespace StringConversionAPI.Services
 
         #endregion
 
-        #region Public Methods
+        #region Platform Library Resolution
 
         /// <summary>
-        /// Executes a single text case transformation across the unmanaged runtime interface boundaries.
-        /// Tracks execution context using distributed OpenTelemetry tracing parameters.
+        /// Returns platform-specific native library names.
         /// </summary>
-        /// <param name="input">The target managed source string requiring mutation processing.</param>
-        /// <param name="choice">The specific functional conversion algorithmic index to be executed.</param>
-        /// <returns>The fully processed string returned from the native compiler engine layer.</returns>
-        public string Convert(string input, int choice)
+        private static string[] GetLibraryCandidates()
         {
-            if (string.IsNullOrEmpty(input))
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                return input;
+                return new[]
+                {
+                    "ProcessStringDLL.dll",
+                    "libProcessStringDLL.dll"
+                };
             }
 
-            return _nativeCircuitBreaker.Execute(() => ConvertCore(input, choice));
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                return new[]
+                {
+                    "libProcessStringDLL.so",
+                    "ProcessStringDLL.so"
+                };
+            }
+
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                return new[]
+                {
+                    "libProcessStringDLL.dylib",
+                    "ProcessStringDLL.dylib"
+                };
+            }
+
+            throw new PlatformNotSupportedException(
+                "The executing operating system is not supported.");
         }
 
+        #endregion
+
+        #region Public Conversion Methods
+
+        /// <summary>
+        /// Converts a single input string using the native processing engine.
+        /// </summary>
+        /// <param name="input">Input text.</param>
+        /// <param name="choice">Conversion algorithm identifier.</param>
+        /// <returns>Converted text.</returns>
+        public string Convert(string input, int choice)
+        {
+            ArgumentNullException.ThrowIfNull(input);
+
+            return _nativeCircuitBreaker.Execute(
+                () => ConvertCore(input, choice));
+        }
+
+        /// <summary>
+        /// Performs native string conversion while protecting the native
+        /// library lifetime against concurrent disposal.
+        /// </summary>
         private string ConvertCore(string input, int choice)
         {
-            if (string.IsNullOrEmpty(input))
-                return input;
-
-            using var activity = _activitySource.StartActivity("Native-C++-Process", ActivityKind.Internal);
-
-            if (activity != null)
-            {
-                activity.SetTag("app.operation", "Convert");
-                activity.SetTag("conversion.choice", choice);
-                activity.SetTag("input.length", input.Length);
-                activity.SetTag("input.byte_count", System.Text.Encoding.UTF8.GetByteCount(input));
-            }
-
-            IntPtr resultPtr = IntPtr.Zero;
+            _lifecycleLock.EnterReadLock();
 
             try
             {
-                // Calculate precise multi-byte boundary limits for UTF-8 compatibility to prevent truncation across marshaling steps.
-                int byteCount = System.Text.Encoding.UTF8.GetByteCount(input);
+                ObjectDisposedException.ThrowIf(_disposed, this);
 
+                if (string.IsNullOrEmpty(input))
+                {
+                    return input;
+                }
+
+                using Activity? activity = _activitySource.StartActivity(
+                    "Native-C++-Process",
+                    ActivityKind.Internal);
+
+                int byteCount = Encoding.UTF8.GetByteCount(input);
+
+                string traceId =
+                    Activity.Current?.TraceId.ToString()
+                    ?? "no-trace-context";
+
+                activity?.SetTag("app.operation", "Convert");
+                activity?.SetTag("conversion.choice", choice);
+                activity?.SetTag("input.length", input.Length);
                 activity?.SetTag("input.byte_count", byteCount);
-
-                string traceId = Activity.Current?.TraceId.ToString() ?? "no-trace-context";
-
                 activity?.SetTag("trace_id", traceId);
 
-                // ---- Native span Activity: Captures the execution of the unmanaged processing call, including input characteristics and trace context for end-to-end observability ---- 
+                using Activity? nativeActivity = _activitySource.StartActivity(
+                    "native.processString",
+                    ActivityKind.Internal);
 
-                using var nativeActivity = _activitySource.StartActivity("native.processString", ActivityKind.Internal);
+                nativeActivity?.SetTag(
+                    "native.method",
+                    "processStringDLL");
 
-                nativeActivity?.SetTag("native.method", "processStringDLL");
                 nativeActivity?.SetTag("input.byte_count", byteCount);
                 nativeActivity?.SetTag("choice", choice);
-                
-                var sw = System.Diagnostics.Stopwatch.StartNew();
 
-                // Pass byteCount instead of string length to ensure memory-accurate pointer sizing within unmanaged buffers
-                resultPtr = _processString(input, byteCount, choice, traceId);
+                IntPtr resultPointer = IntPtr.Zero;
 
-                sw.Stop();
-
-                nativeActivity?.SetTag("native.execution_time_ms", sw.Elapsed.TotalMilliseconds);
-
-                if (resultPtr == IntPtr.Zero)
+                try
                 {
-                    activity?.SetStatus(ActivityStatusCode.Ok);
-                    return string.Empty;
+                    Stopwatch stopwatch = Stopwatch.StartNew();
+
+                    resultPointer = _processString(
+                        input,
+                        byteCount,
+                        choice,
+                        traceId);
+
+                    stopwatch.Stop();
+
+                    nativeActivity?.SetTag(
+                        "native.execution_time_ms",
+                        stopwatch.Elapsed.TotalMilliseconds);
+
+                    if (resultPointer == IntPtr.Zero)
+                    {
+                        activity?.SetStatus(ActivityStatusCode.Ok);
+                        return string.Empty;
+                    }
+
+                    string result =
+                        Marshal.PtrToStringUTF8(resultPointer)
+                        ?? string.Empty;
+
+                    activity?.SetTag("output.length", result.Length);
+
+                    activity?.SetTag(
+                        "output.byte_count",
+                        Encoding.UTF8.GetByteCount(result));
+
+                    if (result == "ERROR_BUFFER_OVERFLOW_LIMIT_5MB")
+                    {
+                        activity?.SetStatus(
+                            ActivityStatusCode.Error,
+                            "Native input exceeded the 5 MiB allocation limit.");
+
+                        activity?.SetTag(
+                            "error.code",
+                            "BUFFER_OVERFLOW_LIMIT");
+                    }
+                    else
+                    {
+                        activity?.SetStatus(ActivityStatusCode.Ok);
+                    }
+
+                    return result;
                 }
-
-                string result = Marshal.PtrToStringUTF8(resultPtr) ?? string.Empty;
-
-                activity?.SetTag("output.length", result.Length);
-                activity?.SetTag("output.byte_count", System.Text.Encoding.UTF8.GetByteCount(result));
-
-                // Validate engine security boundaries for internal errors passed via predefined string tokens
-                if (result == "ERROR_BUFFER_OVERFLOW_LIMIT_5MB")
+                catch (Exception exception)
                 {
-                    activity?.SetStatus(ActivityStatusCode.Error, "The provided string allocation block size exceeded the internal 5MB memory guard limit.");
-                    activity?.SetTag("error.code", "BUFFER_OVERFLOW_LIMIT");
-                    activity?.SetTag("error.detail", "The native processing engine rejected the input due to exceeding the maximum allowed allocation size, which is a protective measure against potential memory exhaustion vulnerabilities.");
-                }
-                else
-                {
-                    activity?.SetStatus(ActivityStatusCode.Ok);
-                }
+                    activity?.SetStatus(
+                        ActivityStatusCode.Error,
+                        exception.Message);
 
-                return result;
-            }
-            catch (Exception ex)
-            {
-                activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                activity?.SetTag("error.type", ex.GetType().Name);
-                activity?.SetTag("error.message", ex.Message);
-                throw;
+                    activity?.SetTag(
+                        "error.type",
+                        exception.GetType().Name);
+
+                    activity?.SetTag(
+                        "error.message",
+                        exception.Message);
+
+                    throw;
+                }
+                finally
+                {
+                    // The read lock remains held until native memory is freed.
+                    if (resultPointer != IntPtr.Zero)
+                    {
+                        _freeStringDelegate(resultPointer);
+                    }
+                }
             }
             finally
             {
-                // Enforce caller-frees design contract to prevent memory leaks in the application process space
-                if (resultPtr != IntPtr.Zero)
-                {
-                    _freeStringDelegate(resultPtr);
-                }
+                _lifecycleLock.ExitReadLock();
             }
         }
 
         /// <summary>
-        /// Performs asynchronous parallel batch processing on a sequence of inputs, targeting local performance core topologies.
-        /// Guarantees index ordering preservation between request arrays and returned result sets.
+        /// Performs parallel batch processing while preserving input order.
         /// </summary>
-        /// <param name="inputs">The collection of payload strings to submit for rapid processing.</param>
-        /// <param name="choice">The specific algorithmic modification identifier to be globally applied.</param>
-        /// <returns>An ordered collection containing the modified output payloads.</returns>
-        /// <exception cref="ArgumentException">Thrown if the cumulative raw payload sizes violate security limits.</exception>
-        public async Task<IEnumerable<string>> ConvertBatchAsync(IEnumerable<string> inputs, int choice)
+        /// <param name="inputs">Input strings.</param>
+        /// <param name="choice">Conversion algorithm identifier.</param>
+        /// <returns>Ordered conversion results.</returns>
+        public async Task<IEnumerable<string>> ConvertBatchAsync(
+            IEnumerable<string> inputs,
+            int choice)
         {
-            if (inputs == null)
+            ArgumentNullException.ThrowIfNull(inputs);
+
+            List<string> inputList = inputs.ToList();
+
+            if (inputList.Any(static input => input is null))
+            {
+                throw new ArgumentException(
+                    "Batch inputs cannot contain null elements.",
+                    nameof(inputs));
+            }
+
+            int count = inputList.Count;
+
+            if (count == 0)
             {
                 return Array.Empty<string>();
             }
 
-            List<string> inputList = inputs.ToList();
-            int count = inputList.Count;
+            long totalByteCount = 0;
 
-            // Enforce explicit size validation boundaries prior to scheduling tasks to minimize unmanaged overhead risks
-            long totalByteCount = inputList.Sum(
-                s => (long)System.Text.Encoding.UTF8.GetByteCount(s ?? string.Empty));
-            if (totalByteCount > MaxBatchPayloadBytes)
+            foreach (string input in inputList)
             {
-                throw new ArgumentException($"The cumulative size of the submitted batch payload ({totalByteCount} bytes) violates the maximum security threshold of {MaxBatchPayloadBytes} bytes.");
+                totalByteCount += Encoding.UTF8.GetByteCount(input);
+
+                if (totalByteCount > MaxBatchPayloadBytes)
+                {
+                    throw new ArgumentException(
+                        $"Batch payload size ({totalByteCount} bytes) " +
+                        $"exceeds the maximum permitted size " +
+                        $"of {MaxBatchPayloadBytes} bytes.",
+                        nameof(inputs));
+                }
             }
 
             string[] results = new string[count];
-            ParallelOptions options = new() { MaxDegreeOfParallelism = MaxNativeParallelism };
 
-            // Process via deterministic zero-allocation range looping to ensure elements match request index spots perfectly
-            await Parallel.ForEachAsync(Enumerable.Range(0, count), options, async (i, token) =>
+            ParallelOptions options = new()
             {
-                results[i] = await Task.Run(() => Convert(inputList[i], choice), token);
-            });
+                MaxDegreeOfParallelism = MaxNativeParallelism
+            };
+
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, count),
+                options,
+                (index, cancellationToken) =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    results[index] = Convert(
+                        inputList[index],
+                        choice);
+
+                    return ValueTask.CompletedTask;
+                });
 
             return results;
         }
 
         #endregion
 
-        #region Disposal Interface Implementation
+        #region Disposal
 
         /// <summary>
-        /// Releases all operational resource handles currently requested by the interop management layer.
+        /// Releases native resources deterministically.
         /// </summary>
         public void Dispose()
         {
@@ -336,19 +465,32 @@ namespace StringConversionAPI.Services
         }
 
         /// <summary>
-        /// Contextual handler invoked to selectively clean up tracking state blocks inside native components.
+        /// Releases the native library after all active conversions finish.
         /// </summary>
-        /// <param name="disposing">True to release both managed and unmanaged dependencies; false to release only unmanaged pointers.</param>
-        protected virtual void Dispose(bool disposing)
+        /// <param name="disposing">
+        /// True when called explicitly; false when called by the finalizer.
+        /// </param>
+        private void Dispose(bool disposing)
         {
-            if (!_disposed)
+            _lifecycleLock.EnterWriteLock();
+
+            try
             {
+                if (_disposed)
+                {
+                    return;
+                }
+
                 if (_libraryHandle != IntPtr.Zero)
                 {
                     NativeLibrary.Free(_libraryHandle);
                 }
 
                 _disposed = true;
+            }
+            finally
+            {
+                _lifecycleLock.ExitWriteLock();
             }
         }
 
@@ -357,77 +499,67 @@ namespace StringConversionAPI.Services
         #region Native Library Loading
 
         /// <summary>
-        /// Loads the native C++ runtime library with retry and exponential backoff strategy.
-        /// This method is responsible for safely resolving and initializing the unmanaged
-        /// execution engine required for string processing operations.
-        ///
-        /// It includes:
-        /// - Retry mechanism for transient startup failures (e.g., container race conditions)
-        /// - Exponential backoff to reduce filesystem contention
-        /// - OpenTelemetry instrumentation for observability across startup lifecycle
-        ///
-        /// Failure behavior:
-        /// - Throws <see cref="DllNotFoundException"/> if all retries fail
-        /// - Captures last exception as inner exception for debugging
-        ///
-        /// This method is critical during application bootstrap and should remain lightweight
-        /// and deterministic to avoid delaying service readiness.
+        /// Loads the native library with exponential backoff.
         /// </summary>
-        /// <param name="path">Absolute path to the native library binary.</param>
-        /// <returns>Handle to the loaded native library.</returns>
-        /// <exception cref="DllNotFoundException">
-        /// Thrown when the native library cannot be loaded after all retry attempts.
-        /// </exception>
+        /// <param name="path">Absolute native library path.</param>
+        /// <returns>Loaded native library handle.</returns>
         private static IntPtr LoadLibraryWithRetry(string path)
         {
-            const int maxRetries = 3;
-            int delay = 50;
+            int delay = InitialRetryDelayMilliseconds;
 
-            using var activity = _activitySource.StartActivity(
+            using Activity? activity = _activitySource.StartActivity(
                 "NativeLibrary.Load",
-                ActivityKind.Internal
-            );
+                ActivityKind.Internal);
 
             activity?.SetTag("native.library.path", path);
-            activity?.SetTag("native.load.max_retries", maxRetries);
+            activity?.SetTag("native.load.max_retries", MaxLoadRetries);
 
             Exception? lastException = null;
 
-            for (int attempt = 1; attempt <= maxRetries; attempt++)
+            for (int attempt = 1; attempt <= MaxLoadRetries; attempt++)
             {
                 try
                 {
                     activity?.SetTag("native.load.attempt", attempt);
 
-                    var handle = NativeLibrary.Load(path);
+                    IntPtr handle = NativeLibrary.Load(path);
 
                     if (handle != IntPtr.Zero)
                     {
                         activity?.SetStatus(ActivityStatusCode.Ok);
                         activity?.SetTag("native.load.success", true);
+
                         return handle;
                     }
                 }
-                catch (Exception ex)
+                catch (Exception exception)
                 {
-                    lastException = ex;
+                    lastException = exception;
 
-                    activity?.AddEvent(new ActivityEvent(
-                        $"Native load failed on attempt {attempt}: {ex.Message}"
-                    ));
+                    activity?.AddEvent(
+                        new ActivityEvent(
+                            $"Native load attempt {attempt} failed: " +
+                            exception.Message));
                 }
 
-                Thread.Sleep(delay);
-                delay *= 2;
+                // Do not sleep after the final attempt.
+                if (attempt < MaxLoadRetries)
+                {
+                    Thread.Sleep(delay);
+                    delay *= 2;
+                }
             }
 
-            activity?.SetStatus(ActivityStatusCode.Error, "Native library load failed");
+            activity?.SetStatus(
+                ActivityStatusCode.Error,
+                "Native library loading failed.");
+
             activity?.SetTag("native.load.success", false);
 
             throw new DllNotFoundException(
-                $"Failed to load native library after {maxRetries} attempts: {path}",
-                lastException
-            );
+                $"Failed to load native library after " +
+                $"{MaxLoadRetries} attempts: {path}",
+                lastException);
         }
 
         #endregion
