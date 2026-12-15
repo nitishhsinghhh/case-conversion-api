@@ -191,7 +191,8 @@ jobs:
             -DCMAKE_CXX_STANDARD=23 \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
             -DCMAKE_CXX_EXTENSIONS=OFF \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DSTRINGCONVERSION_BUILD_TESTS=OFF
 
       #---------------------------------------------------------------
       # 7. Manual C++ build for semantic extraction
