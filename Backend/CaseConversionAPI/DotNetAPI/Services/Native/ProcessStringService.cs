@@ -131,12 +131,9 @@ namespace StringConversionAPI.Services
             Exception? loadException = null;
             IntPtr loadedHandle = IntPtr.Zero;
 
-            foreach (string candidate in candidates)
+            foreach (string fullPath in candidates.Select(
+                candidate => Path.Join(AppContext.BaseDirectory, candidate)))
             {
-                string fullPath = Path.Join(
-                    AppContext.BaseDirectory,
-                    candidate);
-
                 try
                 {
                     loadedHandle = LoadLibraryWithRetry(fullPath);
