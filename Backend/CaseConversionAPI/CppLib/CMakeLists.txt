@@ -26,6 +26,12 @@ project(StringConversion
     LANGUAGES CXX
 )
 
+option(
+    STRINGCONVERSION_BUILD_TESTS
+    "Build GoogleTest validation targets"
+    ON
+)
+
 # -----------------------------------------------------------------------------
 # C++23 Configuration
 # -----------------------------------------------------------------------------
@@ -36,7 +42,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-enable_testing()
+if(STRINGCONVERSION_BUILD_TESTS)
+    enable_testing()
+endif()
 
 # -----------------------------------------------------------------------------
 # Compiler Configuration
@@ -125,7 +133,7 @@ target_include_directories(ProcessStringDLL
 # Export DLL functions when compiling ProcessStringDLL.cpp.
 target_compile_definitions(ProcessStringDLL
     PRIVATE
-      PROCESSSTRING_EXPORTS 
+        PROCESSSTRING_EXPORTS 
 )
 
 target_link_libraries(ProcessStringDLL
@@ -160,71 +168,75 @@ target_link_libraries(app
 )
 
 # -----------------------------------------------------------------------------
-# GoogleTest Setup
+# GoogleTest Setup 
 # -----------------------------------------------------------------------------
 
-include(FetchContent)
+if(STRINGCONVERSION_BUILD_TESTS)
 
-# Use the same dynamic MSVC runtime as the application.
-set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    include(FetchContent)
 
-FetchContent_Declare(
-    googletest
-    GIT_REPOSITORY https://github.com/google/googletest.git
-    GIT_TAG v1.17.0
-    GIT_SHALLOW TRUE
-)
+    # Use the same dynamic MSVC runtime as the application.
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(googletest)
+    FetchContent_Declare(
+        googletest
+        GIT_REPOSITORY https://github.com/google/googletest.git
+        GIT_TAG v1.17.0
+        GIT_SHALLOW TRUE
+    )
 
-# -----------------------------------------------------------------------------
-# Test Executable
-# -----------------------------------------------------------------------------
+    FetchContent_MakeAvailable(googletest)
 
-set(STRINGCONVERSION_TEST_SOURCES
-    "${PROJECT_SOURCE_DIR}/../Tests/CppTests/StringConversionTests.cpp"
-    "${PROJECT_SOURCE_DIR}/../Tests/CppTests/AdvancedStringConversionTests.cpp"
-)
+    # -------------------------------------------------------------------------
+    # Test Executable
+    # -------------------------------------------------------------------------
 
-foreach(test_source IN LISTS STRINGCONVERSION_TEST_SOURCES)
-    if(NOT EXISTS "${test_source}")
-        message(FATAL_ERROR
-            "Test source file not found: ${test_source}"
-        )
-    endif()
-endforeach()
+    set(STRINGCONVERSION_TEST_SOURCES
+        "${PROJECT_SOURCE_DIR}/../Tests/CppTests/StringConversionTests.cpp"
+        "${PROJECT_SOURCE_DIR}/../Tests/CppTests/AdvancedStringConversionTests.cpp"
+    )
 
-add_executable(runTests
-    ${STRINGCONVERSION_TEST_SOURCES}
-)
+    foreach(test_source IN LISTS STRINGCONVERSION_TEST_SOURCES)
+        if(NOT EXISTS "${test_source}")
+            message(FATAL_ERROR
+                "Test source file not found: ${test_source}"
+            )
+        endif()
+    endforeach()
 
-target_include_directories(runTests
-    PRIVATE
-        "${STRINGCONVERSION_INCLUDE_DIR}"
-)
+    add_executable(runTests
+        ${STRINGCONVERSION_TEST_SOURCES}
+    )
 
-target_link_libraries(runTests
-    PRIVATE
-        StringConversionLib
-        GTest::gtest
-        GTest::gtest_main
-        project_options
-)
+    target_include_directories(runTests
+        PRIVATE
+            "${STRINGCONVERSION_INCLUDE_DIR}"
+    )
 
-# -----------------------------------------------------------------------------
-# CTest Integration
-# -----------------------------------------------------------------------------
+    target_link_libraries(runTests
+        PRIVATE
+            StringConversionLib
+            GTest::gtest
+            GTest::gtest_main
+            project_options
+    )
 
-include(GoogleTest)
+    # -------------------------------------------------------------------------
+    # CTest Integration
+    # -------------------------------------------------------------------------
 
-gtest_discover_tests(runTests
-    DISCOVERY_MODE PRE_TEST
-)
+    include(GoogleTest)
 
-add_test(
-    NAME AllTests
-    COMMAND runTests
-)
+    gtest_discover_tests(runTests
+        DISCOVERY_MODE PRE_TEST
+    )
+
+    add_test(
+        NAME AllTests
+        COMMAND runTests
+    )
+
+endif()
 
 # -----------------------------------------------------------------------------
 # Clang-Format Automation
@@ -282,6 +294,10 @@ message(STATUS "Compiler Version : ${CMAKE_CXX_COMPILER_VERSION}")
 message(STATUS "Core Library     : StringConversionLib")
 message(STATUS "Shared Library   : ProcessStringDLL")
 message(STATUS "CLI              : app")
-message(STATUS "Unit Tests       : runTests")
+if(STRINGCONVERSION_BUILD_TESTS)
+    message(STATUS "Unit Tests       : ENABLED")
+else()
+    message(STATUS "Unit Tests       : DISABLED")
+endif()
 message(STATUS "Clang Format     : ${CLANG_FORMAT_EXE}")
 message(STATUS "============================================")
