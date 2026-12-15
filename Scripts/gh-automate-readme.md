@@ -1,52 +1,60 @@
 # GitHub Workflow Automation Framework
 
-A Bash-based Git and GitHub CLI automation framework for managing the pull request lifecycle, from feature-branch preparation and commit creation to CI/CD verification, controlled squash merging, and local repository synchronization.
+A Bash-based Git and GitHub CLI automation framework for coordinating the pull request lifecycle, from feature-branch preparation and commit creation to CI/CD verification, controlled squash merging, and local repository synchronization.
 
-The framework provides a structured developer workflow with explicit approval gates, non-destructive Git operations, automated status-check monitoring, and compliance with repository branch-protection policies.
+The framework combines workflow automation with explicit developer authorization. It provides a read-only dry-run mode, structured execution logging, interactive approval gates, CI verification, and GitHub-native branch-protection enforcement.
 
 ---
 
 ## Table of Contents
 
-1. [Overview](#overview)
-2. [Design Objectives](#design-objectives)
-3. [Architecture](#architecture)
-4. [Core Capabilities](#core-capabilities)
-5. [Prerequisites](#prerequisites)
-6. [Installation](#installation)
-7. [Usage](#usage)
-8. [Pull Request Lifecycle](#pull-request-lifecycle)
-9. [CI/CD Verification](#cicd-verification)
-10. [Safety and Governance](#safety-and-governance)
-11. [Configuration](#configuration)
-12. [Error Handling](#error-handling)
-13. [Troubleshooting](#troubleshooting)
-14. [Limitations](#limitations)
-15. [Version History](#version-history)
+1. [Overview](#1-overview)
+2. [Design Objectives](#2-design-objectives)
+3. [Architecture](#3-architecture)
+4. [Core Capabilities](#4-core-capabilities)
+5. [Prerequisites](#5-prerequisites)
+6. [Installation](#6-installation)
+7. [Usage](#7-usage)
+8. [Pull Request Lifecycle](#8-pull-request-lifecycle)
+9. [Dry-Run Execution](#9-dry-run-execution)
+10. [CI/CD Verification](#10-cicd-verification)
+11. [Safety and Governance](#11-safety-and-governance)
+12. [Configuration](#12-configuration)
+13. [Error Handling](#13-error-handling)
+14. [Troubleshooting and Limitations](#14-troubleshooting-and-limitations)
+15. [Version History](#15-version-history)
 
 ---
 
 ## 1. Overview
 
-`gh-automate.sh` automates repetitive Git operations and GitHub pull request management through a sequential, controlled execution pipeline.
+`gh-automate.sh` automates repetitive Git operations and GitHub pull request management through a sequential execution pipeline.
 
 It integrates:
 
-- Git for local repository and branch management.
-- GitHub CLI (`gh`) for authentication, pull request operations, and CI/CD status monitoring.
-- Bash for workflow orchestration, validation, logging, and error handling.
+- **Git:** Local repository, branch, staging, commit, and synchronization operations.
+- **GitHub CLI (`gh`):** Authentication, pull request creation, status-check monitoring, and merge operations.
+- **Bash:** Workflow orchestration, input validation, logging, and error handling.
 
-The automation follows a fail-safe execution model: operations that could modify repository state or merge code require explicit confirmation, while failed validation and unsuccessful CI checks stop the workflow.
+The framework follows a controlled execution model. Repository mutations require explicit user authorization, while failed CI verification prevents the workflow from proceeding to merge.
 
 ### Key objectives
 
 - Standardize feature-branch development workflows.
 - Reduce repetitive Git and GitHub CLI operations.
 - Automate pull request creation and tracking.
-- Monitor GitHub Actions and repository status checks.
-- Require explicit authorization before committing and merging.
-- Respect repository branch protection and review requirements.
+- Monitor GitHub Actions and pull request status checks.
+- Provide a read-only dry-run capability.
+- Require explicit authorization before staging, committing, and merging.
+- Respect GitHub repository permissions and branch-protection policies.
 - Synchronize the local default branch after successful merges.
+
+### Execution modes
+
+| Mode | Description |
+|---|---|
+| Normal execution | Coordinates the complete pull request lifecycle with interactive approval gates. |
+| Dry-run execution | Inspects repository state and previews planned operations without performing Git or GitHub mutations. |
 
 ---
 
@@ -56,19 +64,23 @@ The framework follows five engineering principles.
 
 | Principle | Implementation |
 |---|---|
-| Fail-safe execution | Strict Bash mode and explicit error handling |
-| Controlled mutation | User confirmation before staging, committing, and merging |
-| Non-destructive synchronization | Standard Git push without automatic force-push |
-| CI/CD enforcement | Stop execution when checks fail or cannot be verified |
+| Fail-safe execution | Strict Bash mode and command failure propagation |
+| Controlled mutation | Explicit confirmation before staging, committing, and merging |
+| Non-destructive synchronization | Standard Git push without automatic force-pushing |
+| CI/CD enforcement | Stops when CI monitoring fails or cannot be verified |
 | Governance compliance | GitHub repository policies remain authoritative |
 
-The workflow deliberately separates automation from authorization. It can coordinate operations, but it does not replace code review, required approvals, or repository governance.
+The workflow deliberately separates automation from authorization.
+
+It coordinates routine engineering operations without replacing code review, required approvals, CI/CD policies, or developer responsibility.
 
 ---
 
 ## 3. Architecture
 
-The automation is organized as a sequential lifecycle orchestrator.
+The framework is organized as a sequential pull request lifecycle orchestrator.
+
+### Normal execution architecture
 
 ```mermaid
 flowchart TD
@@ -77,95 +89,134 @@ flowchart TD
     C --> D["Validate GitHub Authentication"]
     D --> E["Validate Repository and Remote"]
     E --> F["Prepare Feature Branch"]
-    F --> G["Review and Stage Changes"]
-    G --> H["Commit Approval Gate"]
-    H --> I["Create Commit"]
-    I --> J["Fetch Remote References"]
-    J --> K["Synchronize Feature Branch"]
-    K --> L["Create or Identify Pull Request"]
-    L --> M["Validate PR State"]
+    F --> G["Review Working Tree"]
+    G --> H["Staging Approval"]
+    H --> I["Stage Changes"]
+    I --> J["Commit Approval"]
+    J --> K["Create Commit"]
+    K --> L["Push Feature Branch"]
+    L --> M["Create or Identify PR"]
     M --> N["Monitor CI/CD Checks"]
-    N --> O{"Checks Passed?"}
+    N --> O{"Checks Verified?"}
     O -->|No| P["Stop Workflow"]
-    O -->|Yes| Q["Manual Merge Approval"]
+    O -->|Yes| Q["Merge Approval"]
     Q --> R["Squash Merge"]
     R --> S["Synchronize Default Branch"]
     S --> T["Workflow Complete"]
+```
+
+### Dry-run architecture
+
+```mermaid
+flowchart TD
+    A["Start with --dry-run"] --> B["Validate Arguments"]
+    B --> C["Validate Dependencies"]
+    C --> D["Validate GitHub Authentication"]
+    D --> E["Validate Repository and Remote"]
+    E --> F["Inspect Working Tree"]
+    F --> G["Preview Unstaged Changes"]
+    G --> H["Preview Staged Changes"]
+    H --> I["List Untracked Files"]
+    I --> J["Display Planned Operations"]
+    J --> K["Exit Without Mutations"]
 ```
 
 ### Execution layers
 
 **1. Validation layer**
 
-Checks command-line arguments, required dependencies, Git repository context, authentication, and remote configuration.
+Validates command-line arguments, Git branch references, dependencies, repository context, authentication, and remote configuration.
 
 **2. Git orchestration layer**
 
-Manages feature branches, stages changes, creates commits, fetches remote references, and pushes the feature branch.
+Manages feature branches, stages changes, creates commits, and pushes the feature branch.
 
 **3. GitHub integration layer**
 
-Uses GitHub CLI to identify or create pull requests, inspect pull request state, and retrieve check results.
+Uses GitHub CLI to identify or create pull requests and retrieve pull request information.
 
 **4. Verification layer**
 
-Monitors status checks and stops when verification fails or cannot be completed.
+Monitors pull request checks and stops execution when the check-monitoring command fails.
 
 **5. Merge and synchronization layer**
 
-Requires explicit merge authorization, performs a squash merge, and updates the local default branch using fast-forward-only synchronization.
+Requires explicit merge authorization, performs a squash merge, and synchronizes the local repository default branch using fast-forward-only behavior.
 
 ---
 
 ## 4. Core Capabilities
 
-### Branch lifecycle management
+### 4.1 Branch lifecycle management
 
 - Validates Git branch names.
-- Prevents direct execution from the `main` or `master` branch.
 - Creates a feature branch when it does not exist locally.
 - Checks out an existing local feature branch.
-- Fetches remote references before synchronization.
-- Uses normal Git push operations without automatic force-pushing.
+- Continues execution when already on the requested branch.
+- Uses standard Git push operations without automatic force-pushing.
 
-### Commit orchestration
+### 4.2 Commit orchestration
 
 - Displays the current working-tree status.
 - Requests confirmation before staging repository changes.
 - Displays the staged change summary.
 - Requests confirmation before creating a commit.
-- Reuses the current branch commit when no staged changes exist.
+- Continues with the existing branch commit when there are no staged changes.
 
-### Pull request management
+The current implementation uses:
 
-- Checks for an existing pull request associated with the branch.
-- Creates a pull request when one does not already exist.
-- Targets the repository's configured default branch.
+```bash
+git add --all
+```
+
+This stages all non-ignored changes in the repository. Developers should inspect the working tree before authorizing staging.
+
+### 4.3 Pull request management
+
+- Checks for an existing pull request associated with the feature branch.
+- Creates a pull request when one is not found.
+- Uses the repository's configured default branch as the pull request target.
 - Retrieves the pull request number and URL.
-- Validates that the pull request is open and not a draft.
+- Avoids creating a duplicate pull request when an existing one is found.
 
-### CI/CD monitoring
+### 4.4 CI/CD monitoring
 
-- Waits for GitHub status checks to become available.
-- Retries check discovery within a configured time window.
-- Streams check execution through GitHub CLI.
-- Validates reported check results.
-- Stops the workflow when checks fail or cannot be verified.
+- Uses GitHub CLI to monitor pull request status checks.
+- Streams check execution through `gh pr checks --watch`.
+- Stops the workflow when check monitoring fails or cannot be completed successfully.
 
-### Controlled merge execution
+### 4.5 Controlled merge execution
 
-- Displays the pull request URL before merging.
-- Requires an explicit `merge` confirmation.
+- Displays the pull request information.
+- Requires explicit merge confirmation.
 - Performs a squash merge.
 - Requests remote branch deletion through GitHub CLI.
-- Leaves repository branch-protection and review policies in force.
+- Does not use administrative merge bypass flags.
+- Leaves GitHub repository policies authoritative.
 
-### Local repository synchronization
+### 4.6 Local repository synchronization
 
+- Resolves the repository's configured default branch.
 - Fetches updated remote references.
-- Checks out the repository's configured default branch.
-- Uses `git pull --ff-only` to avoid automatic merge commits.
-- Reports synchronization failures instead of silently reconciling divergent history.
+- Checks out the local default branch.
+- Uses `git pull --ff-only`.
+- Stops when local and remote history cannot be synchronized through a fast-forward.
+
+### 4.7 Read-only dry-run execution
+
+The framework supports a dedicated dry-run mode through `--dry-run`.
+
+It provides:
+
+- Argument and branch-name validation.
+- Dependency and authentication validation.
+- Repository and remote validation.
+- Working-tree inspection.
+- Unstaged and staged change summaries.
+- Untracked-file listing.
+- Planned workflow reporting.
+
+Dry-run exits before branch preparation and all subsequent mutation or monitoring stages.
 
 ---
 
@@ -178,7 +229,7 @@ The following tools are required.
 | Git | Repository and branch management |
 | GitHub CLI (`gh`) | Pull request and CI/CD integration |
 | Bash | Workflow execution |
-| GitHub authentication | Authorized access to repository operations |
+| GitHub authentication | Authorized repository access |
 
 ### Verify dependencies
 
@@ -200,7 +251,7 @@ Verify the authentication session:
 gh auth status
 ```
 
-The authenticated GitHub account must have sufficient repository permissions to create pull requests and perform the requested merge operation.
+The authenticated GitHub account must have sufficient repository permissions to push branches, create pull requests, and perform the requested merge operation.
 
 ---
 
@@ -227,74 +278,118 @@ Grant execution permission:
 chmod +x Scripts/gh-automate.sh
 ```
 
-Verify the script:
+Validate Bash syntax:
 
 ```bash
 bash -n Scripts/gh-automate.sh
 ```
 
-This checks Bash syntax without executing the workflow.
+Verify executable permissions:
+
+```bash
+ls -l Scripts/gh-automate.sh
+```
+
+The expected Git executable file mode is:
+
+```text
+100755
+```
+
+Syntax validation does not execute the workflow.
 
 ---
 
 ## 7. Usage
 
-### Command syntax
+### 7.1 Command syntax
+
+Normal execution:
 
 ```bash
 ./Scripts/gh-automate.sh <branch-name> <commit-message>
 ```
 
-### Example
+Dry-run execution:
+
+```bash
+./Scripts/gh-automate.sh --dry-run <branch-name> <commit-message>
+```
+
+Display help:
+
+```bash
+./Scripts/gh-automate.sh --help
+```
+
+### 7.2 Normal execution example
 
 ```bash
 ./Scripts/gh-automate.sh \
-    feature/platform-modernization \
-    "refactor: modernize platform orchestration"
+  feature/platform-modernization \
+  "refactor: modernize platform orchestration"
 ```
 
-### Execution behavior
+### 7.3 Dry-run example
 
-The script requests confirmation at important mutation boundaries.
+```bash
+./Scripts/gh-automate.sh --dry-run \
+  feature/platform-modernization \
+  "refactor: modernize platform orchestration"
+```
 
-| Operation | Confirmation |
+### 7.4 Execution approval gates
+
+Normal execution uses explicit confirmation prompts.
+
+| Operation | Required input |
 |---|---|
-| Stage repository changes | Type `stage` |
-| Create commit | Type `commit` |
-| Execute squash merge | Type `merge` |
+| Stage repository changes | `STAGE` |
+| Create commit | `COMMIT` |
+| Execute squash merge | `MERGE` |
 
 Any other response cancels the corresponding operation.
 
-### Example terminal output
+The script retains staged changes if commit authorization is declined. It does not automatically discard working-tree changes.
+
+### 7.5 Example dry-run output
 
 ```text
-[INFO] Starting GitHub PR automation framework v2.0.
-[SUCCESS] Required dependencies validated.
-[SUCCESS] GitHub authentication and remote validated.
-[INFO] Preparing feature branch.
-[INFO] Reviewing working-tree changes.
-[INFO] Staging changes.
-[INFO] Creating commit.
-[INFO] Fetching remote references.
-[INFO] Pushing feature branch.
-[INFO] Creating or identifying pull request.
-[INFO] Waiting for GitHub status checks.
-[INFO] Streaming CI/CD results.
-[SUCCESS] All reported checks passed or were skipped.
-[INFO] Waiting for merge authorization.
-[INFO] Executing squash merge.
-[SUCCESS] Pull request merged successfully.
-[INFO] Synchronizing local default branch.
-[SUCCESS] Local default branch synchronized.
+[INFO] Validating required dependencies...
+[SUCCESS] Required dependencies detected.
+[INFO] Validating GitHub CLI authentication...
+[SUCCESS] GitHub CLI authentication verified.
+[SUCCESS] Git remote configuration verified.
+
+[WARN] DRY-RUN MODE ENABLED
+[WARN] No repository or GitHub changes will be performed.
+
+[INFO] Checking current working tree...
+[INFO] Previewing unstaged changes...
+[INFO] Previewing staged changes...
+[INFO] Checking untracked files...
+
+[INFO] Planned workflow:
+  1. Checkout or create branch.
+  2. Stage selected working-tree changes.
+  3. Create commit.
+  4. Push branch to origin.
+  5. Create or locate GitHub Pull Request.
+  6. Monitor CI/CD checks.
+  7. Request interactive squash-merge approval.
+  8. Synchronize repository default branch.
+
+[SUCCESS] Dry-run completed successfully.
+[SUCCESS] No Git or GitHub mutations were performed.
 ```
 
-*Illustrative output; actual messages and execution results depend on repository state.*
+*Illustrative output. Actual messages and results depend on repository state.*
 
 ---
 
 ## 8. Pull Request Lifecycle
 
-The framework executes the following stages.
+The normal execution mode coordinates the following stages.
 
 ### Stage 1 — Environment validation
 
@@ -305,29 +400,27 @@ Validates:
 - Current Git repository.
 - GitHub authentication.
 - `origin` remote configuration.
-- Repository default branch.
+- Git branch-name validity.
 
 ### Stage 2 — Feature branch preparation
 
 The script checks whether the requested branch exists locally.
 
-If it exists, the script checks it out. Otherwise, it creates a new branch.
-
-Direct execution from `main` or `master` is rejected.
+- If it exists, the script checks it out.
+- If it does not exist, the script creates it.
+- If already on the requested branch, it continues without switching.
 
 ### Stage 3 — Change staging and commit
 
 The working-tree status is displayed before staging.
 
-After user authorization, the script stages changes and displays a summary.
+The developer must explicitly authorize staging.
 
-A second confirmation is required before creating a commit.
+After staging, the script creates a summary of staged changes. A second confirmation is required before creating the commit.
 
 ### Stage 4 — Remote synchronization
 
-The framework fetches remote references and checks the relationship between local and remote branch history.
-
-It uses a normal push operation:
+The framework pushes the feature branch using:
 
 ```bash
 git push --set-upstream origin "$BRANCH"
@@ -335,54 +428,54 @@ git push --set-upstream origin "$BRANCH"
 
 It does not automatically force-push or overwrite remote history.
 
+If the remote rejects the push because of divergent history or insufficient permissions, execution stops.
+
 ### Stage 5 — Pull request creation
 
-The script identifies an existing pull request or creates a new one.
+The script checks for an existing pull request associated with the feature branch.
 
-The repository's configured default branch is used as the pull request target.
+If no existing pull request is found, it creates one targeting the repository's configured default branch.
 
-### Stage 6 — Pull request validation
+The pull request number and URL are retrieved for subsequent operations.
 
-The script checks:
+### Stage 6 — CI/CD verification
 
-- Pull request state.
-- Draft status.
-- Pull request number and URL.
+The framework invokes:
 
-Only an open, non-draft pull request proceeds to CI/CD verification.
-
-### Stage 7 — CI/CD verification
-
-The framework waits for status checks, monitors their execution, and validates the reported results.
-
-An unsuccessful or interrupted verification stops the workflow.
-
-### Stage 8 — Merge authorization
-
-The pull request URL is displayed for review.
-
-The user must explicitly type:
-
-```text
-merge
+```bash
+gh pr checks "$PR_NUMBER" --watch
 ```
 
-### Stage 9 — Squash merge
+If check monitoring fails, the workflow stops and does not proceed to the merge stage.
+
+### Stage 7 — Merge authorization
+
+The script requests explicit confirmation:
+
+```text
+Type MERGE to approve squash merge:
+```
+
+Only the expected confirmation allows execution to continue.
+
+### Stage 8 — Squash merge
 
 The framework executes:
 
 ```bash
-gh pr merge "$PR_NUMBER" --squash --delete-branch
+gh pr merge "$PR_NUMBER" \
+  --squash \
+  --delete-branch
 ```
 
-GitHub remains responsible for enforcing required reviews, status checks, permissions, and branch protection.
+GitHub remains responsible for enforcing required reviews, permissions, and branch-protection policies.
 
-### Stage 10 — Default branch synchronization
+### Stage 9 — Default branch synchronization
 
-After a successful merge:
+After a successful merge, the framework resolves the repository default branch and executes:
 
 ```bash
-git fetch origin
+git fetch origin "$DEFAULT_BRANCH"
 git switch "$DEFAULT_BRANCH"
 git pull --ff-only origin "$DEFAULT_BRANCH"
 ```
@@ -391,79 +484,211 @@ This updates the local default branch without automatically creating a merge com
 
 ---
 
-## 9. CI/CD Verification
+## 9. Dry-Run Execution
+
+Dry-run provides a read-only preview of the planned automation workflow.
+
+It is designed to let developers inspect repository state and understand the intended operations before authorizing normal execution.
+
+### 9.1 Activation
+
+Enable dry-run mode using:
+
+```bash
+./Scripts/gh-automate.sh --dry-run \
+  feature/example \
+  "feat: add example"
+```
+
+The option is parsed before the branch name and commit message.
+
+### 9.2 Inspection operations
+
+Dry-run executes read-only inspection commands, including:
+
+```bash
+git status --short
+git diff --stat
+git diff --cached --stat
+git ls-files --others --exclude-standard
+```
+
+It also validates:
+
+- Command-line arguments.
+- Git branch-name format.
+- Required dependencies.
+- GitHub CLI authentication.
+- Git repository context.
+- Remote configuration.
+
+### 9.3 Planned workflow preview
+
+The script reports the operations that normal execution would perform:
+
+1. Checkout or create the requested feature branch.
+2. Stage repository changes.
+3. Create a commit.
+4. Push the feature branch.
+5. Create or locate a pull request.
+6. Monitor CI/CD checks.
+7. Request interactive squash-merge authorization.
+8. Synchronize the local default branch.
+
+These are planned operations, not executed operations.
+
+### 9.4 Dry-run operation matrix
+
+| Operation | Normal mode | Dry-run mode |
+|---|---|---|
+| Argument validation | Execute | Execute |
+| Dependency validation | Execute | Execute |
+| GitHub authentication | Execute | Execute |
+| Remote validation | Execute | Execute |
+| Working-tree inspection | Execute | Execute |
+| Branch creation | Execute when needed | Preview only |
+| Branch checkout | Execute when needed | Preview only |
+| File staging | Execute after approval | No |
+| Commit creation | Execute after approval | No |
+| Remote push | Execute | No |
+| Pull request creation | Execute when needed | No |
+| CI/CD monitoring | Execute | No |
+| Squash merge | Execute after approval | No |
+| Remote branch deletion | Execute through merge | No |
+| Default branch synchronization | Execute | No |
+
+### 9.5 Safety boundary
+
+Dry-run exits before the normal branch-preparation and mutation stages.
+
+It does not invoke:
+
+```bash
+git switch
+git checkout
+git add
+git commit
+git push
+gh pr create
+gh pr merge
+git pull
+```
+
+It does not modify local repository files, the Git index, local branches, remote branches, or GitHub pull requests.
+
+Dependency and authentication checks may communicate with GitHub to verify the current authentication session. This is validation, not a repository mutation.
+
+### 9.6 Recommended validation workflow
+
+Run syntax validation:
+
+```bash
+bash -n Scripts/gh-automate.sh
+```
+
+Run dry-run:
+
+```bash
+./Scripts/gh-automate.sh --dry-run \
+  feature/example \
+  "feat: add example"
+```
+
+Review repository state:
+
+```bash
+git status --short
+git diff --check
+```
+
+After reviewing the preview and intended changes, normal execution can be started separately.
+
+**Important:** Dry-run validates the local environment and previews planned operations. It does not guarantee that a future push, pull request, CI run, or merge will succeed.
+
+---
+
+## 10. CI/CD Verification
 
 The framework uses GitHub CLI to monitor pull request checks.
 
-The check-discovery configuration is:
-
-```bash
-MAX_CHECK_RETRIES=12
-CHECK_RETRY_INTERVAL=10
-```
-
-The maximum discovery window is approximately two minutes, excluding command execution time.
-
-The framework then invokes:
+The monitoring command is:
 
 ```bash
 gh pr checks "$PR_NUMBER" --watch
 ```
 
-After monitoring, it evaluates the reported check buckets.
+This streams check execution through the terminal.
 
-The workflow accepts checks reported as:
+### Failure behavior
 
-- `pass`
-- `skipping`
+The workflow stops if the check-monitoring command returns an unsuccessful result.
 
-Other results prevent automatic continuation.
+Examples include:
 
-**Important:** A skipped check is not equivalent to a successful test execution. Repository owners should configure required status checks and branch protection appropriately. The script's local check evaluation is not a substitute for GitHub's authoritative merge-policy enforcement.
+- Failed checks.
+- Monitoring interruption.
+- GitHub CLI errors.
+- Inability to verify the checks successfully.
+
+A successful monitoring command is not an independent guarantee that every test suite provides sufficient coverage or that the software is correct.
+
+### Repository policy
+
+Repository owners should configure required status checks and branch protection.
+
+GitHub's merge policy remains authoritative.
+
+A skipped check should not automatically be interpreted as proof that the corresponding test execution succeeded.
 
 ---
 
-## 10. Safety and Governance
+## 11. Safety and Governance
 
 The framework is designed around controlled repository operations.
 
-### Non-destructive Git operations
+### 11.1 Non-destructive Git operations
 
-The script avoids automatic force-pushing:
+The framework uses standard Git push operations:
 
 ```bash
 git push --set-upstream origin "$BRANCH"
 ```
 
-If remote history has diverged, execution stops so the developer can investigate and resolve the situation.
+It does not automatically force-push or overwrite remote history.
 
-### Explicit approval gates
+If remote history has diverged, the developer should inspect and resolve the situation manually.
 
-Staging, committing, and merging require user confirmation.
+### 11.2 Explicit approval gates
 
-This prevents the automation from treating every local change as automatically approved.
+Staging, committing, and merging require separate confirmation.
 
-### CI/CD fail-safe behavior
+This prevents the automation from silently treating every local modification as approved work.
 
-The workflow stops when:
+### 11.3 Dry-run safety
 
-- CI checks cannot be discovered.
-- CI monitoring fails.
-- Required verification is unsuccessful.
-- The pull request is closed.
-- The pull request is still a draft.
+The dry-run mode separates inspection from execution.
 
-### Branch protection compliance
+It previews the workflow without performing Git or GitHub repository mutations.
 
-The merge operation does not use administrative bypass flags.
+### 11.4 CI/CD fail-safe behavior
+
+The framework stops when the CI monitoring command fails.
+
+It does not automatically authorize merging after an unsuccessful verification attempt.
+
+### 11.5 Branch-protection compliance
+
+The merge command does not use administrative bypass flags:
 
 ```bash
-gh pr merge "$PR_NUMBER" --squash --delete-branch
+gh pr merge "$PR_NUMBER" \
+  --squash \
+  --delete-branch
 ```
 
-Required reviews, branch protection, and repository permissions remain under GitHub's control.
+Required reviews, status checks, permissions, and branch protection remain under GitHub's control.
 
-### Default branch safety
+### 11.6 Default branch safety
 
 The final synchronization uses fast-forward-only behavior:
 
@@ -471,32 +696,45 @@ The final synchronization uses fast-forward-only behavior:
 git pull --ff-only origin "$DEFAULT_BRANCH"
 ```
 
-If local and remote histories cannot be reconciled through a fast-forward, the script stops.
+If local and remote histories cannot be reconciled through a fast-forward, the command fails instead of creating an automatic merge commit.
 
 ---
 
-## 11. Configuration
+## 12. Configuration
 
-The primary execution settings are defined near the beginning of the script.
+The primary configuration settings are defined near the beginning of the script.
 
 | Setting | Default | Description |
-|---|---:|---|
-| `VERSION` | `2.0` | Framework version |
-| `MAX_CHECK_RETRIES` | `12` | Maximum status-check discovery attempts |
-| `CHECK_RETRY_INTERVAL` | `10` seconds | Delay between discovery attempts |
+|---|---|---|
+| `VERSION` | `1.9` | Framework version |
+| `DRY_RUN` | `false` | Controls read-only preview execution |
 
-The retry window can be adjusted according to repository workflow initialization time.
+Dry-run is enabled through the command line:
 
-The repository's default branch is resolved dynamically through GitHub CLI rather than hard-coded to `main`.
+```bash
+./Scripts/gh-automate.sh --dry-run <branch-name> <commit-message>
+```
+
+It does not require a separate configuration file or environment variable.
+
+### Repository configuration
+
+The framework uses:
+
+- `origin` as the configured Git remote.
+- The GitHub repository's configured default branch as the pull request target.
+- The authenticated GitHub CLI session for repository operations.
+
+The default branch is resolved dynamically through GitHub CLI rather than being hard-coded to `main`.
 
 ---
 
-## 12. Error Handling
+## 13. Error Handling
 
 The framework enables strict Bash execution:
 
 ```bash
-set -Eeuo pipefail
+set -euo pipefail
 ```
 
 This provides:
@@ -504,62 +742,78 @@ This provides:
 - Failure propagation for unsuccessful commands.
 - Detection of unset variables.
 - Pipeline failure visibility.
-- Error reporting through an execution trap.
+- More predictable execution behavior.
 
-The `die()` function provides a consistent failure path.
+### Input validation
 
-Example:
+The script validates the number of arguments and checks the requested branch name using:
 
 ```bash
-die "GitHub authentication failed. Run: gh auth login"
+git check-ref-format --branch "$BRANCH"
 ```
 
-The workflow intentionally stops rather than attempting potentially destructive automatic recovery.
+Invalid arguments or branch names stop execution before branch preparation.
+
+### Failure behavior
+
+The workflow intentionally stops when important operations fail rather than attempting potentially destructive automatic recovery.
+
+Examples include:
+
+- Missing dependencies.
+- Failed authentication.
+- Invalid repository context.
+- Invalid branch names.
+- Failed Git push.
+- Failed CI monitoring.
+- Rejected merge operations.
+- Failed default branch synchronization.
 
 ---
 
-## 13. Troubleshooting
+## 14. Troubleshooting and Limitations
+
+### 14.1 Troubleshooting
 
 | Problem | Possible cause | Resolution |
 |---|---|---|
 | Git not found | Git is missing from `PATH` | Install Git and verify `git --version` |
-| GitHub authentication failed | Expired or missing CLI session | Run `gh auth login` |
+| GitHub authentication failed | Missing or expired CLI session | Run `gh auth login` |
 | Remote not configured | Missing `origin` | Configure the repository remote |
 | Invalid branch name | Branch violates Git reference rules | Use a valid feature branch name |
-| Push rejected | Remote branch history diverged or permissions are insufficient | Fetch and inspect branch history; resolve manually |
-| No CI checks detected | Workflows have not started or no checks were registered | Inspect the PR's Actions and checks tabs |
-| CI verification failed | One or more checks failed or monitoring was interrupted | Review failed checks and rerun where appropriate |
+| Push rejected | Remote history diverged or permissions are insufficient | Fetch and inspect branch history |
+| No pull request found | PR has not been created or is not discoverable | Inspect the GitHub repository |
+| CI verification failed | Checks failed or monitoring was interrupted | Review the pull request checks |
 | Merge rejected | Required reviews, permissions, or branch protection are not satisfied | Resolve repository policy requirements |
-| Fast-forward synchronization failed | Local default branch has diverged | Inspect local changes and remote history before reconciling |
+| Fast-forward synchronization failed | Local default branch has diverged | Inspect local changes and remote history |
 
-Useful diagnostic commands:
+### 14.2 Useful diagnostic commands
 
 ```bash
 git status
 git branch -vv
 git log --oneline --graph --decorate -15
 git fetch origin
+gh auth status
 gh pr view
 gh pr checks
 ```
 
----
+### 14.3 Current limitations
 
-## 14. Limitations
-
-The framework automates a defined pull request lifecycle, but it does not replace developer judgment or repository governance.
-
-Current limitations include:
+The framework automates a defined pull request lifecycle but does not replace developer judgment or repository governance.
 
 1. **Interactive execution:** The workflow requires terminal input and is intended for an interactive developer environment.
-2. **Local branch assumptions:** Branch synchronization requires local and remote histories to be compatible.
-3. **CI visibility:** The framework can monitor checks exposed through GitHub CLI but cannot independently establish the correctness of the test suite.
-4. **Review governance:** Human review and repository policies remain external requirements.
-5. **Merge permissions:** Successful merging depends on the authenticated account's repository permissions.
-6. **Post-merge synchronization:** Local synchronization can fail if the working tree or branch history prevents a safe fast-forward.
-7. **Repository-wide staging:** `git add -A` stages all non-ignored changes. Developers should inspect the working tree and staged summary before confirming.
+2. **Repository-wide staging:** `git add --all` stages all non-ignored changes. Developers must inspect the working tree before confirming.
+3. **Local branch assumptions:** Existing branches and remote history must be compatible with the requested operations.
+4. **CI visibility:** The framework monitors checks exposed through GitHub CLI but cannot independently establish the correctness or completeness of the test suite.
+5. **Pull request validation:** The current implementation identifies or creates a pull request but does not independently validate every possible pull request state, such as draft status.
+6. **Review governance:** Human review and repository policies remain external requirements.
+7. **Merge permissions:** Successful merging depends on the authenticated account's repository permissions.
+8. **Post-merge synchronization:** Local synchronization can fail if the working tree or branch history prevents a safe fast-forward.
+9. **Dry-run scope:** Dry-run previews local repository state and planned operations; it does not simulate GitHub responses, CI results, or merge outcomes.
 
-The framework should be tested in a non-critical repository before being adopted in a production development workflow.
+The framework should be tested in a non-critical repository before adoption in a production development workflow.
 
 ---
 
@@ -575,8 +829,8 @@ The framework should be tested in a non-critical repository before being adopted
 | 1.5 | 2026-05-09 | Added structured logging |
 | 1.6 | 2026-05-09 | Added authentication and dependency checks |
 | 1.7 | 2026-05-21 | Added retry and API resilience |
-| 1.8 | 2026-05-30 | Standardized header and lifecycle documentation |
-| 2.0 | 2026-12-15 | Redesigned execution flow with explicit approval gates, non-force-push synchronization, CI verification, and branch-protection compliance |
+| 1.8 | 2026-05-30 | Standardized header format and lifecycle documentation |
+| 1.9 | 2026-12-15 | Added read-only dry-run execution, command-line validation, and workflow preview reporting |
 
 ---
 
@@ -586,7 +840,9 @@ The objective of workflow automation is not simply to reduce the number of comma
 
 It is to make routine engineering operations predictable, observable, repeatable, and safe.
 
-`gh-automate.sh` applies that principle to the GitHub pull request lifecycle by combining automation with explicit authorization and repository-level governance.
+`gh-automate.sh` applies this principle to the GitHub pull request lifecycle by combining automation with explicit authorization and repository-level governance.
+
+Dry-run extends this philosophy by making intended operations observable before execution.
 
 **Automation should accelerate engineering decisions without silently taking ownership of them.**
 
