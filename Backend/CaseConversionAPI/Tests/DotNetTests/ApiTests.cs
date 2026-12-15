@@ -27,6 +27,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Threading.Tasks;
+using System.Net;
 using Xunit;
 using Microsoft.AspNetCore.Mvc.Testing;
 using StringConversionAPI.Models;
@@ -44,11 +45,12 @@ namespace CaseConversion.Tests.Integration;
 /// <para><b>Technical Note:</b> Handles UTF-8 byte-count calculations to ensure 0-copy 
 /// compatibility with Native v1.5.* memory management.</para>
 /// </remarks>
-public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
+public class ApiTests : ApiTestBase
 {
     private readonly HttpClient _client;
 
     public ApiTests(WebApplicationFactory<Program> factory)
+        : base(factory)
     {
         _client = factory.CreateClient();
     }
@@ -122,11 +124,17 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
 
     //---[ SECTION: 3. EDGE CASES (MATCH C++ TESTS) ]-----------------------------------------------
 
-    [Fact] public async Task Convert_EmptyString() 
-        => Assert.Equal("", await ConvertAsync("", 3));
+    [Fact] public async Task Convert_EmptyString()
+    {
+        using var response = await PostConvertAsync("", 3);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
-    [Fact] public async Task Convert_OnlySpaces_RemoveSpaces() 
-        => Assert.Equal("", await ConvertAsync("   ", 9));
+    [Fact] public async Task Convert_OnlySpaces_RemoveSpaces()
+    {
+        using var response = await PostConvertAsync("   ", 9);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
     [Fact] public async Task Convert_NumbersOnly() 
         => Assert.Equal("12345", await ConvertAsync("12345", 4));
@@ -149,7 +157,7 @@ public class ApiTests : IClassFixture<WebApplicationFactory<Program>>
     [Fact]
     public async Task Convert_InvalidChoice_ReturnsSentinelError()
     {
-        var output = await ConvertAsync("Hello", 99);
-        Assert.Equal("ERROR_INVALID_CONVERSION_CHOICE", output);
+        using var response = await PostConvertAsync("Hello", 99);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 }

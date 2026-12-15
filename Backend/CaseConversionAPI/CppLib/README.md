@@ -1,18 +1,14 @@
-# Native Conversion Engine (C++17)
+# Native Conversion Engine (C++23)
 
 The "Source of Truth" for the system. A stateless, high-performance library designed for zero-overhead string manipulation.
 
 ## Architectural Principles
 
 - Decoupled Logic: Utilizes the Strategy Pattern to isolate conversion algorithms and the Factory Pattern for runtime selection.
-
 - Binary Compatibility: Uses a C-style ABI (extern "C") to ensure the shared library is consumable by any runtime (.NET, Python, Go) without name mangling issues.
-
 - Memory Governance: Implements an explicit Ownership Transfer model. Since C++ allocates on the unmanaged heap, it exports a freeString function to ensure the calling environment can signal resource reclamation, achieving a "Zero-Leak" lifecycle.
-
 - Performance & Complexity: The engine achieves O(n) time complexity and O(n) space complexity for all transformations. String processing is performed in a single pass where possible to minimize cache misses and optimize CPU cycles.
-
-- Security & Input Sanitization: The API utilizes strict Buffer Bounds Checking. Input strings exceeding a specific threshold (e.g., 2MB) are rejected at the boundary to prevent heap exhaustion or Buffer Overflow attempts.
+- Security & Input Sanitization: The API enforces a strict 5MB input limit before native allocation and processing.
 
 ## Operational Setup
 
@@ -77,6 +73,12 @@ CLI / API → ProcessString → Factory → Strategy → Result`
 
 std::string result = processString("hello world", 11);
 ```
+
+## Native ABI Marshaling
+
+The C-style ABI exposes `processStringDLL` and `freeString`. Managed callers must pass the UTF-8 byte count in `len`, because `len` is not the managed string character count.
+
+Managed-to-native strings use UTF-8 marshalling. Native-to-managed results must be unmarshaled with `Marshal.PtrToStringUTF8` or an equivalent UTF-8 copy operation. The native result must then be released with `freeString`; the managed copy remains usable after cleanup.
 
 ---
 

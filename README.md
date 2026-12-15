@@ -36,6 +36,7 @@ The platform has been modernized across its native engine, managed backend, buil
 * [Platform Modernization: C++23 & .NET 11](#platform-modernization-c23--net-11)
 * [System Architecture](#system-architecture)
 * [Governance and Decision Tracking](#governance-and-decision-tracking)
+* [Technical Assessment](Docs/TECHNICAL_ASSESSMENT.md)
 * [Engineering Deep Dive](#engineering-deep-dive)
   * [1. Concurrency & Thread-Safety](#1-concurrency--thread-safety)
   * [2. Design Patterns Used](#2-design-patterns-used)

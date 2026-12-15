@@ -24,8 +24,13 @@ using System;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using System.Net;
+using System.ComponentModel.DataAnnotations;
+using System.Collections.Generic;
+using System.Linq;
 using Xunit;
 using Microsoft.AspNetCore.Mvc.Testing;
+using StringConversionAPI.Models;
+using StringConversionAPI.Controllers;
 
 namespace CaseConversion.Tests.Integration;
 
@@ -46,6 +51,31 @@ public class InvalidInputTests : ApiTestBase
     {
     }
 
+    [Fact]
+    [Trait("Category", "ServerValidation")]
+    public async Task ConvertRequest_WhitespaceText_IsInvalid()
+    {
+        using var response = await PostConvertAsync("   ", 1);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Category", "ServerValidation")]
+    public async Task ConvertRequest_ChoiceOutsideRange_IsInvalid()
+    {
+        using var response = await PostConvertAsync("hello", 99);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Category", "ServerValidation")]
+    public async Task ConvertRequest_UTF8PayloadOver5MB_IsInvalid()
+    {
+        string text = new string('界', (5 * 1024 * 1024) / 3 + 1);
+        using var response = await PostConvertAsync(text, 1);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+    }
+
     //---[ SECTION: Defensive Boundary Tests ]------------------------------------------------------
 
     /// <summary>
@@ -55,7 +85,10 @@ public class InvalidInputTests : ApiTestBase
     [Fact]
     [Trait("Category", "Resiliency")]
     public async Task Convert_InvalidChoice_ReturnsOriginalString_SafeFallback()
-        => Assert.Equal("ERROR_INVALID_CONVERSION_CHOICE", await ConvertAsync("Hello", 99));
+    {
+        using var response = await PostConvertAsync("Hello", 99);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
     /// <summary>
     /// Verifies behavior when a negative index is passed.
@@ -63,7 +96,10 @@ public class InvalidInputTests : ApiTestBase
     [Fact]
     [Trait("Category", "Resiliency")]
     public async Task Convert_NegativeChoice_ReturnsOriginalString_SafeFallback()
-        => Assert.Equal("ERROR_NEGATIVE_CONVERSION_CHOICE", await ConvertAsync("BoundaryTest", -1));
+    {
+        using var response = await PostConvertAsync("BoundaryTest", -1);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
     /// <summary>
     /// Verifies that null/empty inputs are handled gracefully before 
@@ -75,8 +111,8 @@ public class InvalidInputTests : ApiTestBase
     [Trait("Category", "Resiliency")]
     public async Task Convert_EmptyOrNull_ReturnsOriginal_PreventsPInvokeCrashing(string input)
     {
-        var result = await ConvertAsync(input, 1);
-        Assert.Equal(input, result);
+        using var response = await PostConvertAsync(input, 1);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
     //---[ SECTION: Native Sentinel Gate Validation ]-----------------------------------------------
@@ -92,10 +128,8 @@ public class InvalidInputTests : ApiTestBase
         // 5.1 MB - Using 'A' characters to ensure we cross the byte-count threshold
         string maliciousInput = new string('A', (5 * 1024 * 1024) + 1024);
         
-        var result = await ConvertAsync(maliciousInput, 1);
-
-        // This string must match the native engine's hardcoded sentinel
-        Assert.Equal("ERROR_BUFFER_OVERFLOW_LIMIT_5MB", result);
+        using var response = await PostConvertAsync(maliciousInput, 1);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
     }
 
     //---[ SECTION: Memory & Lifecycle Safety ]-----------------------------------------------------

@@ -5,9 +5,7 @@ This is a type-safe, modern frontend designed to interface with the high-perform
 ## Architectural Features
 
 - Service-Oriented Design: API calls are encapsulated in a dedicated service layer (wordCaseApi.ts).
-
 - Type Safety: Request and Response models are shared conceptually with the backend DTOs to ensure data integrity.
-
 - Asynchronous State Management: Utilizes modern async/await patterns for non-blocking UI updates during native code execution.
 
 ## Manual Local Setup
@@ -74,9 +72,10 @@ docker compose up --build
 
 ## Security & Reliability Summary
 
-| Layer          | Responsibility       | Security / Safety Mechanism |
-|----------------|----------------------|------------------------------|
-| Frontend       | User Interaction     | TypeScript interfaces & input sanitization |
-| API Gateway    | Orchestration        | `IDisposable` and `NativeLibrary` handle management |
-| Native ABI     | High-Perf Logic      | 2MB buffer guard & explicit `freeString` contract |
-| Infrastructure | Environment Parity   | Multi-stage Docker with artifact promotion |
+
+| Layer          | Responsibility     | Security / Safety Mechanism                         |
+| ---------------- | -------------------- | ----------------------------------------------------- |
+| Frontend       | User Interaction   | TypeScript interfaces & input sanitization          |
+| API Gateway    | Orchestration      | `IDisposable` and `NativeLibrary` handle management |
+| Native ABI     | High-Perf Logic    | 5MB buffer guard & explicit `freeString` contract   |
+| Infrastructure | Environment Parity | Multi-stage Docker with artifact promotion          |

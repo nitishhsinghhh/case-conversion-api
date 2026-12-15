@@ -20,6 +20,7 @@
 //--------------------------------------------------------------------------------------------------
 
 using System.Threading.Tasks;
+using System.Net;
 using Xunit;
 using Microsoft.AspNetCore.Mvc.Testing;
 
@@ -46,13 +47,19 @@ public class EdgeCaseTests : ApiTestBase
 
     [Fact]
     [Trait("Category", "Boundary")]
-    public async Task Convert_EmptyString_ReturnsEmptyResponse()
-        => Assert.Equal("", await ConvertAsync("", 3));
+    public async Task Convert_EmptyString_ReturnsBadRequest()
+    {
+        using var response = await PostConvertAsync("", 3);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
     [Fact]
     [Trait("Category", "Boundary")]
-    public async Task Convert_OnlySpaces_RemoveSpaces_ReturnsEmptyResponse()
-        => Assert.Equal("", await ConvertAsync("   ", 9));
+    public async Task Convert_OnlySpaces_RemoveSpaces_ReturnsBadRequest()
+    {
+        using var response = await PostConvertAsync("   ", 9);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
 
     //---[ SECTION: Character Set Boundaries (Non-Alpha) ]------------------------------------------
 

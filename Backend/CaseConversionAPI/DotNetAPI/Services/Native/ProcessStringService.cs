@@ -95,6 +95,7 @@ namespace StringConversionAPI.Services
         private readonly ProcessStringDelegate _processString;
         private readonly FreeStringDelegate _freeStringDelegate;
         private readonly IntPtr _libraryHandle;
+        private readonly NativeCircuitBreaker _nativeCircuitBreaker = new();
         private bool _disposed;
 
         private static readonly ActivitySource _activitySource = new("CaseConversion.Engine");
@@ -111,14 +112,53 @@ namespace StringConversionAPI.Services
         /// <exception cref="DllNotFoundException">Thrown when the target unmanaged module cannot be resolved within path scopes.</exception>
         public ProcessStringService()
         {
-            string dllName = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "ProcessStringDLL.dll" :
-                             RuntimeInformation.IsOSPlatform(OSPlatform.Linux)   ? "ProcessStringDLL.so" :
-                             RuntimeInformation.IsOSPlatform(OSPlatform.OSX)     ? "ProcessStringDLL.dylib" :
-                             throw new PlatformNotSupportedException("The executing operating system platform is not supported.");
+            string[] candidates;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                candidates = new[] { "ProcessStringDLL.dll", "libProcessStringDLL.dll" };
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                candidates = new[] { "libProcessStringDLL.so", "ProcessStringDLL.so" };
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                candidates = new[] { "libProcessStringDLL.dylib", "ProcessStringDLL.dylib" };
+            }
+            else
+            {
+                throw new PlatformNotSupportedException("The executing operating system platform is not supported.");
+            }
 
-            string fullPath = Path.Combine(AppContext.BaseDirectory, dllName);
+            Exception? loadException = null;
+            IntPtr fullHandle = IntPtr.Zero;
+            string fullPath = string.Empty;
 
-            _libraryHandle = LoadLibraryWithRetry(fullPath); 
+            foreach (string candidate in candidates)
+            {
+                fullPath = Path.Combine(AppContext.BaseDirectory, candidate);
+                try
+                {
+                    fullHandle = LoadLibraryWithRetry(fullPath);
+                    if (fullHandle != IntPtr.Zero)
+                    {
+                        break;
+                    }
+                }
+                catch (DllNotFoundException ex)
+                {
+                    loadException = ex;
+                }
+            }
+
+            if (fullHandle == IntPtr.Zero)
+            {
+                throw new DllNotFoundException(
+                    $"Failed to locate a supported ProcessStringDLL native library in {AppContext.BaseDirectory}.",
+                    loadException);
+            }
+
+            _libraryHandle = fullHandle;
 
             IntPtr procAddr = NativeLibrary.GetExport(_libraryHandle, "processStringDLL");
             IntPtr freeProcAddr = NativeLibrary.GetExport(_libraryHandle, "freeString");
@@ -148,6 +188,16 @@ namespace StringConversionAPI.Services
         /// <param name="choice">The specific functional conversion algorithmic index to be executed.</param>
         /// <returns>The fully processed string returned from the native compiler engine layer.</returns>
         public string Convert(string input, int choice)
+        {
+            if (string.IsNullOrEmpty(input))
+            {
+                return input;
+            }
+
+            return _nativeCircuitBreaker.Execute(() => ConvertCore(input, choice));
+        }
+
+        private string ConvertCore(string input, int choice)
         {
             if (string.IsNullOrEmpty(input))
                 return input;
@@ -253,7 +303,8 @@ namespace StringConversionAPI.Services
             int count = inputList.Count;
 
             // Enforce explicit size validation boundaries prior to scheduling tasks to minimize unmanaged overhead risks
-            long totalByteCount = inputList.Sum(s => (long)(s?.Length ?? 0));
+            long totalByteCount = inputList.Sum(
+                s => (long)System.Text.Encoding.UTF8.GetByteCount(s ?? string.Empty));
             if (totalByteCount > MaxBatchPayloadBytes)
             {
                 throw new ArgumentException($"The cumulative size of the submitted batch payload ({totalByteCount} bytes) violates the maximum security threshold of {MaxBatchPayloadBytes} bytes.");

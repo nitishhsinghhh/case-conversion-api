@@ -24,6 +24,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Threading.Tasks;
 using Xunit;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using StringConversionAPI.Models;
 
@@ -56,7 +57,16 @@ public abstract class ApiTestBase : IClassFixture<WebApplicationFactory<Program>
     /// <param name="factory">The virtual host factory for the ASP.NET Core Program.</param>
     protected ApiTestBase(WebApplicationFactory<Program> factory)
     {
-        Client = factory.CreateClient();
+        Client = factory
+            .WithWebHostBuilder(builder => builder.UseEnvironment("Testing"))
+            .CreateClient();
+    }
+
+    protected Task<HttpResponseMessage> PostConvertAsync(string? text, int choice)
+    {
+        return Client.PostAsJsonAsync(
+            "/api/WordCase/convert",
+            new { text, choice });
     }
 
     //---[ SECTION: API Orchestration Helpers ]-----------------------------------------------------

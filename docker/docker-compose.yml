@@ -17,7 +17,7 @@
 # -----------------------------------------------------------------------------
 
 services:
-  # --- BACKEND: .NET 8 API + Native C++ Engine ---
+  # --- BACKEND: .NET 11 API + Native C++23 Engine ---
   backend:
     build:
       context: ../backend
@@ -39,7 +39,7 @@ services:
 
   # --- FRONTEND: React Development Server (Vite) ---
   frontend:
-    image: node:20
+    image: node:24-alpine
     container_name: case-ui
     working_dir: /app
     volumes:

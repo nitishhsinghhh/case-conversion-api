@@ -75,7 +75,7 @@ trap cleanup EXIT
 # 3. Build Phase (M2 Optimization)                                   */
 #*********************************************************************/
 
-log_info "===== Building CLI Application ====="
+log_info "===== Building C++23 CLI Application ====="
 
 mkdir -p "$BUILD_DIR"
 

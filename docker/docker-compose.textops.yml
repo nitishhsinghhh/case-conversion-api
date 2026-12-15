@@ -1,0 +1,25 @@
+services:
+  textops:
+    build:
+      context: ../Backend/TextOps.Service
+      dockerfile: Dockerfile
+    container_name: textops-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:5001
+      Lexis__DictionaryPath: /usr/share/hunspell/en_US
+    ports:
+      - "5001:5001"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:5001/health/live || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - textops-network
+
+networks:
+  textops-network:
+    driver: bridge

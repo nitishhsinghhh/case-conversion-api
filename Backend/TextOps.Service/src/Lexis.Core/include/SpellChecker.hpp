@@ -32,6 +32,16 @@
 #ifndef SPELLCHECKER_HPP
 #define SPELLCHECKER_HPP
 
+#ifdef _WIN32
+#ifdef LEXISSPELLCHECK_EXPORTS
+#define LEXIS_CORE_API __declspec(dllexport)
+#else
+#define LEXIS_CORE_API __declspec(dllimport)
+#endif
+#else
+#define LEXIS_CORE_API
+#endif
+
 /*********************************************************************/
 /* Dependencies                                                      */
 /*********************************************************************/
@@ -42,7 +52,9 @@
 #include <memory>
 #include <unordered_map>
 
+#ifdef LEXIS_USE_NUSPELL
 #include <nuspell/dictionary.hxx>
+#endif
 
 namespace Lexis::SpellCheck {
 
@@ -72,7 +84,7 @@ struct TrieNode {
  * @brief Core engine handling validation and auto-suggestion generation 
  *        for strings against loaded linguistic dictionaries.
  */
-class SpellChecker {
+class LEXIS_CORE_API SpellChecker {
 public:
     /**
      * @brief Constructs a new SpellChecker object.
@@ -118,7 +130,9 @@ public:
 
 private:
     std::shared_ptr<TrieNode> root;               ///< Root entry point for internal lookup Trie
+#ifdef LEXIS_USE_NUSPELL
     std::unique_ptr<nuspell::Dictionary> m_dict;  ///< Dynamic wrapper over native Nuspell parser
+#endif
     std::string m_dataPath = "dictionary.txt";    ///< Default system filename fallback context
 };
 

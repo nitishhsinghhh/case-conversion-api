@@ -32,6 +32,30 @@ export interface ConvertResponse {
   convertedText: string;
 }
 
+const MAX_INPUT_BYTES = 5 * 1024 * 1024;
+const VALID_CHOICES = new Set(Array.from({ length: 13 }, (_, index) => index + 1));
+
+export function validateConvertRequest(request: ConvertRequest): string | null {
+  if (!request.text) {
+    return "Enter text before converting.";
+  }
+
+  if (!request.text.trim()) {
+    return "Text cannot contain only whitespace.";
+  }
+
+  if (!Number.isInteger(request.choice) || !VALID_CHOICES.has(request.choice)) {
+    return "Select a valid conversion type.";
+  }
+
+  const byteLength = new TextEncoder().encode(request.text).length;
+  if (byteLength > MAX_INPUT_BYTES) {
+    return "Text exceeds the 5 MiB native input limit.";
+  }
+
+  return null;
+}
+
 /**
  * Dispatches a transformation request to the Backend API.
  * 
@@ -48,15 +72,15 @@ export interface ConvertResponse {
 export async function convertText(
   request: ConvertRequest
 ): Promise<ConvertResponse> {
-  const API_ENDPOINT = "http://localhost:5000/api/WordCase/convert";
+  const API_ENDPOINT =
+    (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ||
+    "http://localhost:5000";
 
-  // Logical check: choice can be 0, so we check against undefined
-  if (!request.text || request.choice === undefined) {
-    throw new Error("Client Error: Text and Choice are required for conversion.");
-  }
+  const validationError = validateConvertRequest(request);
+  if (validationError) throw new Error(validationError);
 
   try {   
-    const response = await fetch(API_ENDPOINT, {
+    const response = await fetch(`${API_ENDPOINT}/api/WordCase/convert`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

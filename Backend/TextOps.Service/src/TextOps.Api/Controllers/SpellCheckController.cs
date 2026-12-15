@@ -88,6 +88,12 @@ namespace TextOps.Api.Controllers
                 return Ok(result);
             }
             // Most specific first
+            catch (NativeCircuitOpenException ex)
+            {
+                Response.Headers.RetryAfter =
+                    Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds)).ToString();
+                return CreateProblemDetails(ex, StatusCodes.Status503ServiceUnavailable);
+            }
             catch (ObjectDisposedException ex)
             {
                 return CreateProblemDetails(ex, StatusCodes.Status500InternalServerError);
@@ -99,6 +105,11 @@ namespace TextOps.Api.Controllers
             // Most general (base interop exception) last
             catch (System.Runtime.InteropServices.ExternalException ex)
             {
+                if (_spellCheckService is UnavailableSpellCheckService)
+                {
+                    return CreateProblemDetails(ex, StatusCodes.Status503ServiceUnavailable);
+                }
+
                 return CreateProblemDetails(ex, StatusCodes.Status500InternalServerError);
             }
         }
@@ -132,8 +143,17 @@ namespace TextOps.Api.Controllers
                 return ValidationProblem();
             }
 
-            _spellCheckService.AddWordToPersonalDictionary(request.Word);
-            return Accepted();
+            try
+            {
+                _spellCheckService.AddWordToPersonalDictionary(request.Word);
+                return Accepted();
+            }
+            catch (NativeCircuitOpenException ex)
+            {
+                Response.Headers.RetryAfter =
+                    Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds)).ToString();
+                return CreateProblemDetails(ex, StatusCodes.Status503ServiceUnavailable);
+            }
         }
     }
 }

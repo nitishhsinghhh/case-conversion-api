@@ -35,6 +35,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -65,6 +68,7 @@ namespace StringConversionAPI.Controllers
         /// Gets or sets the transformation routine routine index matching unmanaged engine structures.
         /// </summary>
         public int Choice { get; set; }
+
     }
 
     /// <summary>
@@ -148,30 +152,111 @@ namespace StringConversionAPI.Controllers
                 return BadRequest("The incoming conversion request structural instance cannot be null.");
             }
 
+            if (string.IsNullOrWhiteSpace(request.Text))
+            {
+                return ValidationProblem(
+                    new ValidationProblemDetails(
+                        new Dictionary<string, string[]>
+                        {
+                            [nameof(request.Text)] =
+                                new[] { "Text is required and cannot contain only whitespace." }
+                        })
+                    {
+                        Status = StatusCodes.Status400BadRequest,
+                        Title = "One or more request fields are invalid."
+                    });
+            }
+
+            if (request.Choice < 1 || request.Choice > 13)
+            {
+                return BadRequest(new
+                {
+                    code = "INVALID_CHOICE",
+                    message = "Choice must be an integer between 1 and 13."
+                });
+            }
+
+            if (Encoding.UTF8.GetByteCount(request.Text) > 5 * 1024 * 1024)
+            {
+                return StatusCode(
+                    StatusCodes.Status413PayloadTooLarge,
+                    new
+                    {
+                        code = "PAYLOAD_TOO_LARGE",
+                        message = "Text exceeds the 5 MiB native input limit."
+                    });
+            }
+
+            var validationResults = new List<ValidationResult>();
+            if (!Validator.TryValidateObject(
+                    request,
+                    new ValidationContext(request),
+                    validationResults,
+                    validateAllProperties: true))
+            {
+                var errors = validationResults
+                    .GroupBy(result => result.MemberNames.FirstOrDefault() ?? "request")
+                    .ToDictionary(
+                        group => group.Key,
+                        group => group.Select(result => result.ErrorMessage ?? "Invalid value.")
+                            .ToArray());
+
+                if (request.Text != null &&
+                    Encoding.UTF8.GetByteCount(request.Text) > 5 * 1024 * 1024)
+                {
+                    return StatusCode(
+                        StatusCodes.Status413PayloadTooLarge,
+                        new
+                        {
+                            code = "PAYLOAD_TOO_LARGE",
+                            message = "Text exceeds the 5 MiB native input limit."
+                        });
+                }
+
+                return ValidationProblem(
+                    new ValidationProblemDetails(errors)
+                    {
+                        Status = StatusCodes.Status400BadRequest,
+                        Title = "One or more request fields are invalid."
+                    });
+            }
+
             try
             {
-                if (request.Text == null)
-                {
-                    return Ok(new ConvertResponse { ConvertedText = null! });
-                }
-
-                if (request.Text == string.Empty)
-                {
-                    return Ok(new ConvertResponse { ConvertedText = string.Empty });
-                }
-
                 // Process across the unmanaged barrier interface routine
-                string result = _service.Convert(request.Text, request.Choice);
+                string result = _service.Convert(request.Text!, request.Choice);
 
-                // Check for predefined error strings indicating a failure at the security gate
                 if (string.Equals(result, "ERROR_BUFFER_OVERFLOW_LIMIT_5MB", StringComparison.Ordinal))
                 {
-                    return Ok(new ConvertResponse 
-                    { 
-                        Input = request.Text,
-                        Choice = request.Choice,
-                        ConvertedText = "ERROR_BUFFER_OVERFLOW_LIMIT_5MB" 
+                    return StatusCode(
+                        StatusCodes.Status413PayloadTooLarge,
+                        new
+                        {
+                            code = "PAYLOAD_TOO_LARGE",
+                            message = "Text exceeds the 5 MiB native input limit."
+                        });
+                }
+
+                if (string.Equals(result, "ERROR_INVALID_CONVERSION_CHOICE", StringComparison.Ordinal) ||
+                    string.Equals(result, "ERROR_NEGATIVE_CONVERSION_CHOICE", StringComparison.Ordinal))
+                {
+                    return BadRequest(new
+                    {
+                        code = "INVALID_CHOICE",
+                        message = "Choice must be an integer between 1 and 13."
                     });
+                }
+
+                if (result is "ERROR_NULL_INPUT" or "ERROR_ENGINE_RETURNED_NULL" or
+                    "ERROR_INTERNAL_EXCEPTION" or "FATAL_ALLOCATION_FAILURE")
+                {
+                    return StatusCode(
+                        StatusCodes.Status500InternalServerError,
+                        new
+                        {
+                            code = "NATIVE_PROCESSING_ERROR",
+                            message = "The native conversion engine could not process the request."
+                        });
                 }
 
                 return Ok(new ConvertResponse
@@ -180,6 +265,25 @@ namespace StringConversionAPI.Controllers
                     Choice = request.Choice,
                     ConvertedText = result ?? string.Empty
                 });
+            }
+            catch (NativeCircuitOpenException ex)
+            {
+                Response.Headers.RetryAfter =
+                    Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds)).ToString();
+                return StatusCode(
+                    StatusCodes.Status503ServiceUnavailable,
+                    new ProblemDetails
+                    {
+                        Status = StatusCodes.Status503ServiceUnavailable,
+                        Title = "Native Service Unavailable",
+                        Detail = ex.Message,
+                        Instance = HttpContext.Request.Path,
+                        Extensions =
+                        {
+                            ["retryAfterSeconds"] =
+                                Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds))
+                        }
+                    });
             }
             catch (Exception ex)
             {
@@ -204,6 +308,87 @@ namespace StringConversionAPI.Controllers
                 return BadRequest("The batch conversion structural payload or input sequence context cannot be null values.");
             }
 
+            if (request.Choice < 1 || request.Choice > 13)
+            {
+                return BadRequest(new
+                {
+                    code = "INVALID_CHOICE",
+                    message = "Choice must be an integer between 1 and 13."
+                });
+            }
+
+            var batchTexts = request.Texts.ToList();
+            long batchBytes = 0;
+
+            for (int index = 0; index < batchTexts.Count; index++)
+            {
+                string? batchText = batchTexts[index];
+                if (string.IsNullOrWhiteSpace(batchText))
+                {
+                    return ValidationProblem(
+                        new ValidationProblemDetails(
+                            new Dictionary<string, string[]>
+                            {
+                                [$"{nameof(request.Texts)}[{index}]"] =
+                                    new[] { "Batch text is required and cannot contain only whitespace." }
+                            })
+                        {
+                            Status = StatusCodes.Status400BadRequest,
+                            Title = "One or more batch fields are invalid."
+                        });
+                }
+
+                batchBytes += Encoding.UTF8.GetByteCount(batchText);
+            }
+
+            if (batchBytes > 5 * 1024 * 1024)
+            {
+                return StatusCode(
+                    StatusCodes.Status413PayloadTooLarge,
+                    new
+                    {
+                        code = "PAYLOAD_TOO_LARGE",
+                        message = "The cumulative batch payload exceeds the 5 MiB limit."
+                    });
+            }
+
+            var validationResults = new List<ValidationResult>();
+            if (!Validator.TryValidateObject(
+                    request,
+                    new ValidationContext(request),
+                    validationResults,
+                    validateAllProperties: true))
+            {
+                var errors = validationResults
+                    .GroupBy(result => result.MemberNames.FirstOrDefault() ?? "request")
+                    .ToDictionary(
+                        group => group.Key,
+                        group => group.Select(result => result.ErrorMessage ?? "Invalid value.")
+                            .ToArray());
+
+                long totalBytes = request.Texts
+                    .Where(text => text != null)
+                    .Sum(text => (long)Encoding.UTF8.GetByteCount(text!));
+
+                if (totalBytes > 5 * 1024 * 1024)
+                {
+                    return StatusCode(
+                        StatusCodes.Status413PayloadTooLarge,
+                        new
+                        {
+                            code = "PAYLOAD_TOO_LARGE",
+                            message = "The cumulative batch payload exceeds the 5 MiB limit."
+                        });
+                }
+
+                return ValidationProblem(
+                    new ValidationProblemDetails(errors)
+                    {
+                        Status = StatusCodes.Status400BadRequest,
+                        Title = "One or more batch fields are invalid."
+                    });
+            }
+
             try
             {
                 // Delegate downstream to the underlying parallelization management framework
@@ -214,6 +399,18 @@ namespace StringConversionAPI.Controllers
             {
                 // Catch payload security size violations emitted during initial structural calculation steps
                 return BadRequest(ex.Message);
+            }
+            catch (NativeCircuitOpenException ex)
+            {
+                Response.Headers.RetryAfter =
+                    Math.Max(1, (int)Math.Ceiling(ex.RetryAfter.TotalSeconds)).ToString();
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails
+                {
+                    Status = StatusCodes.Status503ServiceUnavailable,
+                    Title = "Native Service Unavailable",
+                    Detail = ex.Message,
+                    Instance = HttpContext.Request.Path
+                });
             }
             catch (Exception ex)
             {

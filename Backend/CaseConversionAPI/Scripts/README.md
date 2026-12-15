@@ -335,6 +335,11 @@ libProcessStringDLL
 
 The native binary must be built for the correct architecture and must export the functions expected by the managed P/Invoke declarations.
 
+The managed implementation marshals input with `LPUTF8Str` and passes
+`Encoding.UTF8.GetByteCount(input)` as `len`. Native output is returned as
+`IntPtr` and copied with `Marshal.PtrToStringUTF8`; `freeString` must then be
+called exactly once for every non-null native result.
+
 ## 8. Troubleshooting
 
 ### .NET SDK not found
