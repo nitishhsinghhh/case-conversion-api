@@ -65,8 +65,7 @@ extern "C" {
  * @param input  C-string input.
  * @param len    Length of the input string.
  * @param choice Integer conversion choice.
- * @return C-string result (valid until next call). Caller must free using
- * freeString.
+ * @return Newly allocated C-string. Caller must free using freeString.
  */
 API const char *processStringDLL(const char *input, int len, int choice,
                                  const char *traceId);

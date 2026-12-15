@@ -37,11 +37,19 @@
  **************************************************************************************************/
 
 using System;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Threading.RateLimiting;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Mvc.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -126,6 +134,18 @@ builder.Services.AddControllers(options =>
 });
 
 builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddProblemDetails();
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddFixedWindowLimiter("api", limiter =>
+    {
+        limiter.PermitLimit = 1000;
+        limiter.Window = TimeSpan.FromMinutes(1);
+        limiter.QueueLimit = 0;
+    });
+});
+builder.Services.AddHealthChecks();
 
 builder.Services.AddSwaggerGen(c =>
 {
@@ -187,6 +207,108 @@ app.UseSwaggerUI(c =>
 // Routing must precede CORS and Security filters
 app.UseRouting();
 app.UseCors();
+app.UseRateLimiter();
+
+app.UseExceptionHandler(errorApp =>
+{
+    errorApp.Run(async context =>
+    {
+        int statusCode;
+        string title;
+        string detail;
+
+        var exceptionFeature = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+        Exception? exception = exceptionFeature?.Error;
+
+        switch (exception)
+        {
+            case TimeoutException:
+                statusCode = StatusCodes.Status504GatewayTimeout;
+                title = "Gateway Timeout";
+                detail = "The request timed out while waiting for an upstream operation.";
+                break;
+            case HttpRequestException:
+                statusCode = StatusCodes.Status502BadGateway;
+                title = "Bad Gateway";
+                detail = "An upstream HTTP dependency returned an invalid or unavailable response.";
+                break;
+            case Microsoft.AspNetCore.Http.BadHttpRequestException badRequest:
+                statusCode = badRequest.StatusCode;
+                title = statusCode switch
+                {
+                    400 => "Bad Request",
+                    413 => "Payload Too Large",
+                    415 => "Unsupported Media Type",
+                    _ => "Request Error"
+                };
+                detail = badRequest.Message;
+                break;
+            default:
+                statusCode = StatusCodes.Status500InternalServerError;
+                title = "Internal Server Error";
+                detail = "An unexpected server error occurred.";
+                break;
+        }
+
+        context.Response.StatusCode = statusCode;
+        context.Response.ContentType = "application/problem+json";
+        var problem = new ProblemDetails
+        {
+            Status = statusCode,
+            Title = title,
+            Detail = detail,
+            Instance = context.Request.Path,
+            Extensions =
+            {
+                ["traceId"] = Activity.Current?.Id ?? context.TraceIdentifier
+            }
+        };
+        await context.Response.WriteAsync(JsonSerializer.Serialize(problem));
+    });
+});
+
+app.UseStatusCodePages(async statusContext =>
+{
+    var context = statusContext.HttpContext;
+    int statusCode = context.Response.StatusCode;
+
+    if (context.Response.HasStarted)
+    {
+        return;
+    }
+
+    (string title, string detail) = statusCode switch
+    {
+        StatusCodes.Status400BadRequest => ("Bad Request", "The request is invalid."),
+        StatusCodes.Status401Unauthorized => ("Unauthorized", "Authentication is required."),
+        StatusCodes.Status403Forbidden => ("Forbidden", "You do not have permission to access this resource."),
+        StatusCodes.Status404NotFound => ("Not Found", "The requested resource was not found."),
+        StatusCodes.Status405MethodNotAllowed => ("Method Not Allowed", "The HTTP method is not allowed for this resource."),
+        StatusCodes.Status413PayloadTooLarge => ("Payload Too Large", "The request payload exceeds the configured limit."),
+        StatusCodes.Status415UnsupportedMediaType => ("Unsupported Media Type", "The request content type is not supported."),
+        StatusCodes.Status429TooManyRequests => ("Too Many Requests", "The request rate limit was exceeded."),
+        StatusCodes.Status502BadGateway => ("Bad Gateway", "An upstream service returned an invalid response."),
+        StatusCodes.Status503ServiceUnavailable => ("Service Unavailable", "The service is temporarily unavailable."),
+        StatusCodes.Status504GatewayTimeout => ("Gateway Timeout", "The upstream service did not respond in time."),
+        _ => ("HTTP Error", "The request could not be completed.")
+    };
+
+    context.Response.ContentType = "application/problem+json";
+    var problem = new ProblemDetails
+    {
+        Status = statusCode,
+        Title = title,
+        Detail = detail,
+        Instance = context.Request.Path,
+        Extensions =
+        {
+            ["traceId"] = Activity.Current?.Id ?? context.TraceIdentifier
+        }
+    };
+    await context.Response.WriteAsync(JsonSerializer.Serialize(problem));
+});
+app.MapHealthChecks("/health/live");
+app.MapHealthChecks("/health/ready");
 
 if (!app.Environment.IsEnvironment("Testing"))
 {
@@ -194,7 +316,14 @@ if (!app.Environment.IsEnvironment("Testing"))
     app.UseAuthorization();
 }
 
-app.MapControllers();
+if (app.Environment.IsEnvironment("Testing"))
+{
+    app.MapControllers();
+}
+else
+{
+    app.MapControllers().RequireRateLimiting("api");
+}
 
 app.Run();
 

@@ -21,7 +21,7 @@
 
 ## Overview
 
-This document details the containerization, load balancing, and extreme stress-testing of a high-efficiency string transformation engine. The system integrates a Native C++17 Core into a .NET 8 REST API, optimized specifically for Apple Silicon (M2) unified memory and P-Core distribution.
+This document records containerization, load-balancing, and stress-testing iterations for a high-efficiency string transformation engine. The original test hardware was Apple M2 with unified memory and P/E core distribution; migration-era results should be labeled separately from the C++23/.NET 11 baseline.
 
 ## Hardware Specifications
 

@@ -1,5 +1,30 @@
 # Low Level Design (LLD)
 
+## Native/Managed Interop
+
+`WordCaseController` delegates conversion work to
+`ProcessStringService`. The service dynamically loads `ProcessStringDLL`,
+resolves `processStringDLL` and `freeString`, and holds native function
+delegates for the application lifetime.
+
+Managed strings are marshaled into unmanaged UTF-8 buffers for inbound calls.
+The native return pointer is unmarshaled with
+`Marshal.PtrToStringUTF8`; it is then released through `freeString` in a
+`finally` block.
+
+The native call signature is:
+
+```cpp
+const char* processStringDLL(
+    const char* input,
+    int len,
+    int choice,
+    const char* traceId);
+```
+
+`len` is the UTF-8 byte count. This differs from `input.Length`, which counts
+managed UTF-16 characters.
+
 ## Core Class Relationships
 
 ```text

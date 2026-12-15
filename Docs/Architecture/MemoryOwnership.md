@@ -20,7 +20,7 @@ Returned Buffer
      ▼
 .NET Marshals String
      │
-     │ Calls freeMemoryDLL()
+     │ Calls freeString()
      ▼
 C++ Releases Buffer
 ```
@@ -50,14 +50,52 @@ Responsible for:
 * No shared mutable state
 * Predictable cleanup under failure conditions
 
+## Marshaling
+
+### Inbound marshaling
+
+Before calling `processStringDLL`, the managed service:
+
+1. Calculates the UTF-8 byte count with `Encoding.UTF8.GetByteCount(input)`.
+2. Converts the managed string to an unmanaged UTF-8 representation using
+   `MarshalAs(UnmanagedType.LPUTF8Str)`.
+3. Passes the byte count through `len`, rather than `input.Length`.
+4. Passes the conversion choice and optional trace ID.
+
+Passing byte length prevents truncation or buffer mismatches for multi-byte
+Unicode input.
+
+### Outbound unmarshalling
+
+The native function returns an `IntPtr`, not a managed string. The managed
+service unmarshals it with `Marshal.PtrToStringUTF8(resultPtr)`.
+
+No native buffer should be considered valid after `freeString` is called.
+The managed string is an independent copy and may be used normally after cleanup.
+
+### Cleanup sequence
+
+```text
+Managed call
+    -> Native allocate
+    -> Native return IntPtr
+    -> Marshal.PtrToStringUTF8
+    -> finally: freeString(IntPtr)
+    -> return managed string
+```
+
 ## Exported ABI
 
 ```cpp
 extern "C"
 {
-    char* processStringDLL(...);
+    const char* processStringDLL(
+        const char* input,
+        int len,
+        int choice,
+        const char* traceId);
 
-    void freeMemoryDLL(char*);
+    void freeString(char* str);
 }
 ```
 

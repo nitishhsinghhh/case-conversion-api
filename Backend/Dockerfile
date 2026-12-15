@@ -29,6 +29,7 @@ FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION} AS build
 ARG DOTNET_VERSION
 ARG DOTNET_TFM=net11.0
 ARG CXX_STANDARD=23
+ARG CMAKE_VERSION=4.5.0
 
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
@@ -45,7 +46,12 @@ RUN apt-get update \
         ninja-build \
         binutils \
         file \
+        python3 \
+        python3-pip \
     && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m pip install --break-system-packages \
+    "cmake==${CMAKE_VERSION}"
 
 WORKDIR /src
 

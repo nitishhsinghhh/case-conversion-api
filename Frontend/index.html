@@ -1,135 +1,169 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>String Converter | Enterprise Suite</title>
-  <style>
-    /* Professional reset and base styles */
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      margin: 0;
-      background-color: #f8f9fa;
-      color: #333;
-    }
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#090b10" />
+    <meta name="description" content="Advanced text transformation workspace" />
+    <title>CaseForge — Text Transformation</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Primary navigation">
+        <a class="brand" href="#" aria-label="CaseForge home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M7 8h10M12 3v18M5 21h14" />
+            </svg>
+          </span>
+          <span>CaseForge</span>
+        </a>
 
-    /* Standard Corporate Header */
-    header {
-      background-color: #ffffff;
-      border-bottom: 1px solid #dee2e6;
-      padding: 0.75rem 1.5rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-    }
+        <nav class="nav-list">
+          <a class="nav-item active" href="#workspace" aria-current="page">
+            <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8M8 13h5" /></svg>
+            Workspace
+          </a>
+          <a class="nav-item" href="#conversions">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16M7 4v6M17 14v6M4 17h16" /></svg>
+            Conversions
+          </a>
+        </nav>
 
-    .brand {
-      font-weight: 700;
-      font-size: 1.25rem;
-      color: #007bff;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
+        <div class="sidebar-footer">
+          <div class="engine-status">
+            <span class="status-dot"></span>
+            <span>Native engine</span>
+            <strong id="engineStatus">Ready</strong>
+          </div>
+        </div>
+      </aside>
 
-    .nav-links {
-      display: flex;
-      gap: 20px;
-      font-size: 0.9rem;
-      color: #6c757d;
-    }
+      <main class="main-content" id="workspace">
+        <header class="topbar">
+          <button class="icon-button mobile-menu" id="mobileMenu" type="button" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </button>
+          <div>
+            <p class="eyebrow">Text operations / Workspace</p>
+            <h1>Case Converter</h1>
+          </div>
+          <div class="topbar-actions">
+            <button class="icon-button" id="themeToggle" type="button" aria-label="Toggle theme">
+              <svg class="sun-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42" /></svg>
+            </button>
+          </div>
+        </header>
 
-    /* Content Area */
-    main {
-      max-width: 800px;
-      margin: 2rem auto;
-      padding: 2rem;
-      background: white;
-      border-radius: 8px;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-    }
+        <section class="workspace-grid">
+          <div class="editor-column">
+            <article class="panel input-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Source</span>
+                  <h2>Input text</h2>
+                </div>
+                <button class="text-button" id="clearButton" type="button">Clear</button>
+              </div>
+              <textarea id="inputText" spellcheck="true"
+                aria-describedby="inputValidation"
+                placeholder="Type or paste text to transform...">The quick brown fox jumps over the lazy dog</textarea>
+              <div class="input-validation" id="inputValidation" role="alert"></div>
+              <div class="editor-footer">
+                <span id="characterCount">43 characters</span>
+                <span id="byteCount">43 bytes</span>
+              </div>
+            </article>
 
-    .input-group {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 1.5rem;
-    }
+            <article class="panel output-panel" aria-live="polite">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Result</span>
+                  <h2>Converted output</h2>
+                </div>
+                <button class="icon-button copy-button" id="copyButton" type="button" aria-label="Copy output" disabled>
+                  <svg viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>
+                </button>
+              </div>
+              <div class="output-content empty" id="output">
+                <p>Ready for transformation</p>
+              </div>
+              <div class="output-footer">
+                <span id="resultStatus"><span class="status-dot neutral"></span> Awaiting input</span>
+                <span id="processingTime"></span>
+              </div>
+            </article>
+          </div>
 
-    input[type="text"], select {
-      padding: 0.5rem;
-      border: 1px solid #ced4da;
-      border-radius: 4px;
-    }
+          <aside class="control-column" id="conversions">
+            <article class="panel controls-panel">
+              <div class="panel-header">
+                <div>
+                  <span class="panel-kicker">Operation</span>
+                  <h2>Conversion</h2>
+                </div>
+              </div>
 
-    input[type="text"] { flex-grow: 2; }
+              <label class="field-label" for="choice">Transformation</label>
+              <div class="select-wrapper">
+                <select id="choice">
+                  <option value="1">Alternating Case</option>
+                  <option value="2">Capitalize Words</option>
+                  <option value="3" selected>Lower Case</option>
+                  <option value="4">Upper Case</option>
+                  <option value="5">Sentence Case</option>
+                  <option value="6">Toggle Case</option>
+                  <option value="7">Reverse String</option>
+                  <option value="8">Remove Vowels</option>
+                  <option value="9">Remove Spaces</option>
+                  <option value="10">Invert Words</option>
+                  <option value="11">Snake Case</option>
+                  <option value="12">Kebab Case</option>
+                  <option value="13">Leet Speak</option>
+                </select>
+                <svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5" /></svg>
+              </div>
 
-    button {
-      background-color: #007bff;
-      color: white;
-      border: none;
-      padding: 0.5rem 1rem;
-      border-radius: 4px;
-      cursor: pointer;
-      font-weight: 500;
-    }
+              <div class="conversion-preview">
+                <span>Preview</span>
+                <code id="conversionPreview">lower case</code>
+              </div>
 
-    button:hover { background-color: #0056b3; }
+              <button class="convert-button" id="convertButton" type="button">
+                <span>Convert text</span>
+                <kbd>⌘ Enter</kbd>
+              </button>
 
-    #output {
-      background: #f1f3f5;
-      border: 1px solid #dee2e6;
-      padding: 1rem;
-      border-radius: 4px;
-      min-height: 40px;
-      word-break: break-all;
-    }
-  </style>
-</head>
+              <div class="api-status" id="apiStatus">
+                <span class="status-dot"></span>
+                <div>
+                  <small>API status</small>
+                  <strong>Connecting...</strong>
+                </div>
+              </div>
+            </article>
 
-<body>
-  <header>
-    <div class="brand">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
-      <span>DevTools Pro</span>
+            <article class="panel stats-panel">
+              <div class="stat">
+                <span>Words</span>
+                <strong id="wordCount">9</strong>
+              </div>
+              <div class="stat">
+                <span>Lines</span>
+                <strong id="lineCount">1</strong>
+              </div>
+              <div class="stat">
+                <span>Limit</span>
+                <strong>5 MB</strong>
+              </div>
+            </article>
+          </aside>
+        </section>
+      </main>
     </div>
-    <nav class="nav-links">
-      <span>Docs</span>
-      <span>Support</span>
-      <span>Account</span>
-    </nav>
-  </header>
 
-  <main>
-    <h2>String Conversion UI</h2>
-    <p style="color: #666; margin-bottom: 1.5rem;">Select a transformation type to modify your input text.</p>
-
-    <div class="input-group">
-      <input id="inputText" type="text" placeholder="Enter text here..."/>
-      
-      <select id="choice">
-        <option value="1">Alternating Case</option>
-        <option value="2">Capitalize</option>
-        <option value="3">Lower Case</option>
-        <option value="4">Upper Case</option>
-        <option value="5">Sentence Case</option>
-        <option value="6">Toggle Case</option>
-        <option value="7">Reverse String</option>
-        <option value="8">Remove Vowels</option>
-        <option value="9">Remove Spaces</option>
-        <option value="10">Invert Words</option>
-        <option value="11">Snake Case</option>
-        <option value="12">Kebab Case</option>
-        <option value="13">Leet Speak</option>
-      </select>
-
-      <button onclick="onConvertClick()">Convert</button>
-    </div>
-
-    <h3>Output</h3>
-    <div id="output"></div>
-  </main>
-
-  <script type="module" src="/src/main.ts"></script>
-</body>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>

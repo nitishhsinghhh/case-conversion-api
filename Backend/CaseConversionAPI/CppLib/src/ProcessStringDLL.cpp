@@ -1,210 +1,296 @@
+
 // SPDX-License-Identifier: Apache-2.0
+/**************************************************************************************************
+ * File         : ProcessStringDLL.cpp
+ * Author       : Nitish Singh
+ * Created      : 2026-04-11
+ *
+ * Copyright (c) 2016-2026 Nitish Singh
+ * Licensed under the Apache License, Version 2.0.
+ * See LICENSE file in project root for license information.
+ *
+ * Module       : Core/Interop
+ * Component    : Case Conversion Engine
+ * Thread Safe  : Yes (subject to thread safety of the conversion engine)
+ * Complexity   : O(n)
+ * API Status   : Stable
+ *
+ * Description  : C ABI wrapper exposing the C++ string conversion engine
+ *                for C# P/Invoke interoperability.
+ *
+ * Memory Safety:
+ * - Every successful output allocation is transferred to the caller.
+ * - Caller MUST release returned allocated strings using freeString().
+ * - Memory allocated using malloc() is released using free().
+ * - No C++ exceptions cross the C ABI boundary.
+ * - Input is constructed using an explicit byte length.
+ * - Input is limited to 5 MiB.
+ **************************************************************************************************/
 
-/*********************************************************************/
-/* File        : ProcessStringDLL.cpp                                */
-/* Author      : Nitish Singh                                        */
-/* Created     : 2026-04-11                                          */
-/*                                                                   */
-/* Copyright (c) 2016-2026 Nitish Singh                              */
-/* Licensed under the Apache License, Version 2.0                    */
-/* See LICENSE file in project root for license information          */
-/*                                                                   */
-/* Module      : Core/Interop                                        */
-/* Component   : Case Conversion Engine                              */
-/* Thread Safe : Yes                                                 */
-/* Complexity  : O(n)                                                */
-/* API Status  : Stable                                              */
-/* Exception Safety : Strong Guarantee (externally guarded)          */
-/*                                                                   */
-/* Description : DLL wrapper exposing C++ string conversion engine   */
-/*               for C# P/Invoke interoperability.                   */
-/*               Delegates calls to core ProcessString dispatcher.   */
-/*                                                                   */
-/* Notes       : - Interop layer between native C++ and .NET API     */
-/*             : - Enforces strict 5MB input size limit              */
-/*             : - Uses heap allocation (malloc/free) for ABI safety */
-/*             : - Caller (C# side) MUST free memory via freeString  */
-/*             : - Returns fallback error strings on failure paths   */
-/*             : - Catch-all exception guard prevents ABI leakage    */
-/*             : - std::string constructed from raw input buffer     */
-/*             : - Does NOT assume null-termination of input buffer  */
-/*             : - TraceId is optional and used for observability    */
-/*             : - Safe conversion mapping prevents invalid enum use */
-/*             : - Designed for stable C ABI across language         */
-/*                  boundary                                         */
-/*                                                                   */
-/* Memory Safety Notes:                                              */
-/*             : - Every successful allocation has ownership         */
-/*                 transfer                                          */
-/*             : - No mixed delete/free (malloc paired with free)    */
-/*             : - ConversionResult lifetime is local to function    */
-/*             : - Output is deep-copied before returning to caller  */
-/*                                                                   */
-/* Revision History:                                                 */
-/* ----------------------------------------------------------------- */
-/* Version    Date        Author          Description                */
-/* ----------------------------------------------------------------- */
-/* 1.0        2026-04-11  Nitish Singh    Initial implementation     */
-/* 1.1        2026-04-12  Nitish Singh    Refactored for safety      */
-/* 1.2        2026-04-13  Nitish Singh    Added 5MB security gate    */
-/* 1.3        2026-04-18  Nitish Singh    Applied clang-format       */
-/* 1.4        2026-04-18  Nitish Singh    Added traceId support      */
-/* 1.5        2026-04-28  Nitish Singh    Hardened memory safety     */
-/*********************************************************************/
-
-/*********************************************************************/
-/* Dependencies                                                      */
-/*********************************************************************/
+/**************************************************************************************************
+ * Dependencies
+ **************************************************************************************************/
 
 #include "ProcessStringDLL.hpp"
 #include "Client.hpp"
 #include "ConversionTypeEnum.hpp"
 #include "ProcessString.hpp"
 #include "StringConversionFactory.hpp"
+
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <iostream>
 #include <string>
 
-//===================================================================
-// Constants: 5 MB Buffer Limit
-//===================================================================
+//==================================================================================================
+// Constants
+//==================================================================================================
+
 namespace {
-constexpr size_t MAX_INPUT_SIZE = 5 * 1024 * 1024;
-}
 
-//===================================================================
-// Helper Utilities (internal, not exported - C++ only)
-//===================================================================
+constexpr std::size_t MAX_INPUT_SIZE = 5U * 1024U * 1024U;
 
-static char *allocateCString(const std::string &str) {
-  char *output = static_cast<char *>(std::malloc(str.size() + 1));
-  if (!output)
+//==================================================================================================
+// Memory Allocation Helpers
+//==================================================================================================
+
+/**
+ * @brief Allocates and copies a null-terminated C string.
+ *
+ * @param str Source string.
+ * @return Allocated string, or nullptr if allocation fails.
+ *
+ * Ownership is transferred to the caller.
+ */
+char *allocateCString(const char *str) noexcept {
+  if (str == nullptr) {
     return nullptr;
+  }
 
-  std::memcpy(output, str.c_str(), str.size() + 1);
+  const std::size_t length = std::strlen(str);
+
+  char *output = static_cast<char *>(std::malloc(length + 1U));
+
+  if (output == nullptr) {
+    return nullptr;
+  }
+
+  std::memcpy(output, str, length + 1U);
+
   return output;
 }
 
-static const char *safeError(const char *msg) {
-  char *err = allocateCString(msg);
-  return err ? err : "FATAL_ALLOCATION_FAILURE";
+/**
+ * @brief Creates an allocated error string.
+ *
+ * @param message Error message.
+ * @return Allocated error string, or a static fallback string.
+ *
+ * The caller must only call freeString() on allocated results.
+ * Static fallback strings must not be freed.
+ */
+const char *safeError(const char *message) noexcept {
+  char *error = allocateCString(message);
+
+  if (error != nullptr) {
+    return error;
+  }
+
+  return "FATAL_ALLOCATION_FAILURE";
 }
 
-//===================================================================
-// Conversion Mapping (Internal - C++ only)
-//===================================================================
+//==================================================================================================
+// Conversion Mapping
+//==================================================================================================
 
-static bool mapConversionType(ConversionChoice choice,
-                              ConversionType &type) noexcept {
+/**
+ * @brief Maps the public conversion choice to the internal conversion type.
+ *
+ * @param choice Public conversion choice.
+ * @param type Output internal conversion type.
+ * @return true if the conversion choice is supported.
+ */
+bool mapConversionType(ConversionChoice choice, ConversionType &type) noexcept {
+
   switch (choice) {
+
   case ConversionChoice::Alternating:
     type = ConversionType::Alternating;
     return true;
+
   case ConversionChoice::Capitalize:
     type = ConversionType::Capitalize;
     return true;
+
   case ConversionChoice::Lower:
     type = ConversionType::Lower;
     return true;
+
   case ConversionChoice::Upper:
     type = ConversionType::Upper;
     return true;
+
   case ConversionChoice::Sentence:
     type = ConversionType::Sentence;
     return true;
+
   case ConversionChoice::Toggle:
     type = ConversionType::Toggle;
     return true;
+
   case ConversionChoice::Reverse:
     type = ConversionType::Reverse;
     return true;
+
   case ConversionChoice::RemoveVowels:
     type = ConversionType::RemoveVowels;
     return true;
+
   case ConversionChoice::RemoveSpaces:
     type = ConversionType::RemoveSpaces;
     return true;
+
   case ConversionChoice::InvertWords:
     type = ConversionType::InvertWords;
     return true;
+
   case ConversionChoice::SnakeCase:
     type = ConversionType::SnakeCase;
     return true;
+
   case ConversionChoice::KebabCase:
     type = ConversionType::KebabCase;
     return true;
+
   case ConversionChoice::LeetSpeak:
     type = ConversionType::LeetSpeak;
     return true;
+
   default:
     return false;
   }
 }
 
-//===================================================================
-// Exported DLL API (Extern "C" for C# interop)
-//===================================================================
+} // namespace
+
+//==================================================================================================
+// Exported C ABI
+//==================================================================================================
 
 extern "C" {
 
+/**
+ * @brief Converts an input string using the selected conversion strategy.
+ *
+ * @param input Input character buffer.
+ * @param len Input byte length.
+ * @param choiceInt Conversion choice identifier.
+ * @param traceId Optional tracing identifier.
+ *
+ * @return Allocated null-terminated output string on success.
+ *         Allocated error string on most failure paths.
+ *         Static fallback error string if error allocation fails.
+ *
+ * IMPORTANT:
+ * The caller must release allocated return values using freeString().
+ * The static fallback string "FATAL_ALLOCATION_FAILURE" must not be freed.
+ */
 API const char *processStringDLL(const char *input, int len, int choiceInt,
                                  const char *traceId) {
+
   try {
-    if (!input) {
+
+    // Validate the input pointer.
+    if (input == nullptr) {
       return safeError("ERROR_NULL_INPUT");
     }
 
-    size_t inputLength = static_cast<size_t>(len);
+    // Validate length before converting to unsigned size_t.
+    if (len < 0) {
+      return safeError("ERROR_NEGATIVE_INPUT_LENGTH");
+    }
+
+    const std::size_t inputLength = static_cast<std::size_t>(len);
+
+    // Enforce the maximum input size.
     if (inputLength > MAX_INPUT_SIZE) {
       return safeError("ERROR_BUFFER_OVERFLOW_LIMIT_5MB");
     }
 
+    // Validate conversion choice.
     if (choiceInt < 0) {
       return safeError("ERROR_NEGATIVE_CONVERSION_CHOICE");
     }
 
-    ConversionChoice choice = static_cast<ConversionChoice>(choiceInt);
+    const ConversionChoice choice = static_cast<ConversionChoice>(choiceInt);
+
     ConversionType type;
 
     if (!mapConversionType(choice, type)) {
       return safeError("ERROR_INVALID_CONVERSION_CHOICE");
     }
 
+    // Initialize the conversion client.
     Client client;
-    if (traceId) {
+
+    if (traceId != nullptr) {
       client.setTraceId(traceId);
     }
 
+    // Configure the conversion strategy.
     client.setStrategy(StringConversionFactory::create(type));
 
-    ConversionResult result = client.execute(std::string(input, inputLength));
+    // Construct the input string using its explicit byte length.
+    const std::string inputString(input, inputLength);
+
+    // Execute the conversion.
+    ConversionResult result = client.execute(inputString);
+
+    // Retrieve the conversion output.
     const char *rawPtr = result.get_c_str();
 
-    if (!rawPtr) {
+    if (rawPtr == nullptr) {
       return safeError("ERROR_ENGINE_RETURNED_NULL");
     }
 
-    size_t resLen = std::strlen(rawPtr);
-    char *output = static_cast<char *>(std::malloc(resLen + 1));
+    // Determine output size.
+    const std::size_t resultLength = std::strlen(rawPtr);
 
-    if (!output) {
+    // Allocate output buffer.
+    char *output = static_cast<char *>(std::malloc(resultLength + 1U));
+
+    if (output == nullptr) {
       return safeError("FATAL_ALLOCATION_FAILURE");
     }
 
-    std::memcpy(output, rawPtr, resLen + 1);
+    // Copy output, including null terminator.
+    std::memcpy(output, rawPtr, resultLength + 1U);
 
+    // Transfer ownership to the caller.
     return output;
 
+  } catch (const std::bad_alloc &) {
+
+    return safeError("ERROR_MEMORY_ALLOCATION");
+
   } catch (...) {
+
+    // Never allow C++ exceptions to cross the C ABI boundary.
     return safeError("ERROR_INTERNAL_EXCEPTION");
   }
 }
 
-API void freeString(char *str) {
-  if (str) {
-    std::free(str);
-  }
-}
+/**
+ * @brief Releases memory returned by processStringDLL().
+ *
+ * @param str Pointer returned by processStringDLL().
+ *
+ * Safe to call with nullptr.
+ *
+ * IMPORTANT:
+ * Only pass pointers allocated by processStringDLL().
+ * Do not pass static fallback error strings or unrelated pointers.
+ */
+API void freeString(char *str) { std::free(str); }
 
 } // extern "C"

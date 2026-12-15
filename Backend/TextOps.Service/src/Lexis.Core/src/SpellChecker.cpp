@@ -41,12 +41,15 @@
 #include <fstream>
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 
 namespace Lexis::SpellCheck {
 
 SpellChecker::SpellChecker() 
   : root(std::make_shared<TrieNode>())
+#ifdef LEXIS_USE_NUSPELL
   , m_dict(nullptr) 
+#endif
 {
 }
 
@@ -149,6 +152,7 @@ void SpellChecker::LoadSampleDictionary()
 
 bool SpellChecker::LoadDictionary(const std::string& path)
 {
+#ifdef LEXIS_USE_NUSPELL
     try
     {
         auto dictObj = nuspell::Dictionary::load_from_path(path);
@@ -162,6 +166,14 @@ bool SpellChecker::LoadDictionary(const std::string& path)
     {
         return false;
     }
+#else
+    (void)path;
+    if (path.empty() || !std::filesystem::exists(path)) {
+        return false;
+    }
+    LoadFromFile();
+    return true;
+#endif
 }
 
 SpellResult SpellChecker::Check(const std::string& word) const
@@ -176,6 +188,7 @@ SpellResult SpellChecker::Check(const std::string& word) const
     }
 
     // Fallback: Nuspell dictionary
+#ifdef LEXIS_USE_NUSPELL
     if (m_dict)
     {
         result.isCorrect = m_dict->spell(word);
@@ -185,6 +198,7 @@ SpellResult SpellChecker::Check(const std::string& word) const
             m_dict->suggest(word, result.suggestions);
         }
     }
+#endif
 
     return result;
 }

@@ -1,107 +1,104 @@
-#!/bin/bash
-# SPDX-License-Identifier: Apache-2.0
-#*********************************************************************/
-# SYSTEM      : LexisEngine Infrastructure                          */
-# COMPONENT   : orchestrate-native                                  */
-# VERSION     : 1.0                                                 */
-#                                                                   */
-# DESCRIPTION : Configures, builds, and validates the LexisCore     */
-#               engine using a unified matrix-compatible approach.  */
-#*********************************************************************/
+#!/usr/bin/env bash
 
-set -euo pipefail
+set -Eeuo pipefail
 
-#*********************************************************************/
-# Logging Utilities                                                  */
-#*********************************************************************/
+readonly CXX_STANDARD="23"
+readonly BUILD_CONFIGURATION="${BUILD_CONFIGURATION:-Release}"
 
-RED='\033[0;31m'; 
-GREEN='\033[0;32m'; 
-YELLOW='\033[1;33m'; 
-BLUE='\033[0;34m'; 
-NC='\033[0m'
-
-timestamp() { date +"%Y-%m-%d %H:%M:%S"; }
-log_info() { echo -e "${BLUE}[$(timestamp)] [INFO]${NC} $1"; }
-log_warn() { echo -e "${YELLOW}[$(timestamp)] [WARN]${NC} $1"; }
-log_error() { echo -e "${RED}[$(timestamp)] [ERROR]${NC} $1"; }
-log_success() { echo -e "${GREEN}[$(timestamp)] [SUCCESS]${NC} $1"; }
-
-#*********************************************************************/
-# 1. Environment & Path Resolution                                   */
-#*********************************************************************/
-
-log_info "Synchronizing workspace context..."
-
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+CPP_ROOT="$SERVICE_ROOT/src/Lexis.Core"
+TEST_SOURCE="$SERVICE_ROOT/tests/Lexis.Core.Tests/SpellCheckerTests.cpp"
 
-readonly CPP_ROOT="$SERVICE_ROOT/src/Lexis.Core"
-readonly BUILD_DIR="$CPP_ROOT/build/macos-latest"
-readonly TARGET_LIB="libLexisCore.dylib"
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
+timestamp() { date +"%Y-%m-%d %H:%M:%S"; }
+log_info() { printf "${BLUE}[%s] [INFO]${NC} %s\n" "$(timestamp)" "$1"; }
+log_success() { printf "${GREEN}[%s] [SUCCESS]${NC} %s\n" "$(timestamp)" "$1"; }
+log_warn() { printf "${YELLOW}[%s] [WARN]${NC} %s\n" "$(timestamp)" "$1"; }
+log_error() { printf "${RED}[%s] [ERROR]${NC} %s\n" "$(timestamp)" "$1" >&2; }
 
-if [ ! -d "$CPP_ROOT" ]; then
-    log_error "Target C++ core folder path missing: $CPP_ROOT"
+for dependency in cmake c++; do
+    if ! command -v "$dependency" >/dev/null 2>&1; then
+        log_error "Required dependency not found: $dependency"
+        exit 1
+    fi
+done
+
+case "$(uname -s)" in
+    Darwin*)
+        MATRIX_DIR="macos-latest"
+        LIB_EXT="dylib"
+        ;;
+    Linux*)
+        MATRIX_DIR="ubuntu-latest"
+        LIB_EXT="so"
+        ;;
+    MINGW*|MSYS*|CYGWIN*)
+        MATRIX_DIR="windows-latest"
+        LIB_EXT="dll"
+        ;;
+    *)
+        log_error "Unsupported host: $(uname -s)"
+        exit 1
+        ;;
+esac
+
+BUILD_DIR="$CPP_ROOT/build/$MATRIX_DIR"
+
+log_info "TextOps native orchestration"
+log_info "C++ standard: C++${CXX_STANDARD}"
+log_info "Configuration: ${BUILD_CONFIGURATION}"
+log_info "Platform: ${MATRIX_DIR}"
+
+if [[ ! -f "$CPP_ROOT/CMakeLists.txt" ]]; then
+    log_error "CMakeLists.txt is missing."
     exit 1
 fi
 
-cd "$CPP_ROOT"
-
-#*********************************************************************/
-# 2. Metadata Purge Phase                                            */
-#*********************************************************************/
-
-log_info "Purging stale metadata and build cache entries..."
-if [ -d "$CPP_ROOT/build" ]; then
-    log_warn "Removing existing build cache directory: $CPP_ROOT/build"
-    rm -rf "$CPP_ROOT/build"
+if [[ ! -f "$TEST_SOURCE" ]]; then
+    log_error "Native test source is missing: $TEST_SOURCE"
+    exit 1
 fi
 
-#*********************************************************************/
-# 3. Build Phase                                                     */
-#*********************************************************************/
-
-log_info "===== Building Native Shared Library ====="
+rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
-cmake -S "$CPP_ROOT" -B "$BUILD_DIR" \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_OSX_ARCHITECTURES=arm64
+CMAKE_ARGS=(
+    -S "$CPP_ROOT"
+    -B "$BUILD_DIR"
+    "-DCMAKE_BUILD_TYPE=$BUILD_CONFIGURATION"
+    "-DCMAKE_CXX_STANDARD=$CXX_STANDARD"
+    "-DCMAKE_CXX_STANDARD_REQUIRED=ON"
+    "-DCMAKE_CXX_EXTENSIONS=OFF"
+    "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+)
 
-NUM_CORES=$(sysctl -n hw.perflevel0.logicalcpu 2>/dev/null || sysctl -n hw.ncpu || echo 4)
-cmake --build "$BUILD_DIR" --config Release --parallel "$NUM_CORES"
-
-log_success "C++ Core built successfully."
-
-#*********************************************************************/
-# 4. Execution & Testing Layer                                       */
-#*********************************************************************/
-
-log_info "===== Executing Native Test Suites ====="
-
-# Enable internal GoogleTest coloring automatically
-export GTEST_COLOR=1
-
-cd "$BUILD_DIR"
-
-# Using ctest with standard output (GTest handles its own coloring)
-if ctest --output-on-failure --verbose; then
-    log_success "All native test suites passed successfully."
+if [[ "$MATRIX_DIR" == "windows-latest" ]]; then
+    cmake "${CMAKE_ARGS[@]}" -A x64
 else
-    log_error "One or more native test suites failed."
+    cmake "${CMAKE_ARGS[@]}"
+fi
+
+cmake --build "$BUILD_DIR" --config "$BUILD_CONFIGURATION" --parallel
+
+ctest --test-dir "$BUILD_DIR" -C "$BUILD_CONFIGURATION" --output-on-failure
+
+LIBRARY="$BUILD_DIR/libLexisCore.$LIB_EXT"
+if [[ "$MATRIX_DIR" == "windows-latest" ]]; then
+    LIBRARY="$BUILD_DIR/$BUILD_CONFIGURATION/libLexisCore.$LIB_EXT"
+fi
+
+if [[ ! -f "$LIBRARY" ]]; then
+    if [[ "$MATRIX_DIR" == "windows-latest" ]]; then
+        LIBRARY="$(find "$BUILD_DIR" -name "LexisCore.dll" -print -quit)"
+    else
+        LIBRARY="$(find "$BUILD_DIR" -name "libLexisCore.$LIB_EXT" -print -quit)"
+    fi
+fi
+
+if [[ -z "${LIBRARY:-}" || ! -f "$LIBRARY" ]]; then
+    log_error "LexisCore.$LIB_EXT artifact was not created."
     exit 1
 fi
 
-#*********************************************************************/
-# 5. Final Verification                                              */
-#*********************************************************************/
-
-if [ -f "$BUILD_DIR/$TARGET_LIB" ]; then
-    log_success "Artifact ready at: $BUILD_DIR/$TARGET_LIB"
-else
-    log_error "Target artifact '$TARGET_LIB' was not created."
-    exit 1
-fi
-
-cd "$SCRIPT_DIR"
-log_info "Returned to scripts directory."
+log_success "LexisCore native artifact: $LIBRARY"

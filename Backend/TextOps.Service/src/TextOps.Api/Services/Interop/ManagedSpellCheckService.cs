@@ -48,6 +48,30 @@ namespace TextOps.Api.Services.Interop
         void AddWordToPersonalDictionary(string word);
     }
 
+    public sealed class UnavailableSpellCheckService : IManagedSpellCheckService
+    {
+        private readonly string _message;
+
+        public UnavailableSpellCheckService(string message)
+        {
+            _message = message;
+        }
+
+        public SpellCheckResult VerifyWord(string word)
+        {
+            throw new ExternalException(_message);
+        }
+
+        public void AddWordToPersonalDictionary(string word)
+        {
+            throw new ExternalException(_message);
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
     public sealed class ManagedSpellCheckService : IManagedSpellCheckService
     {
         #region Native Function Pointers & Delegates
@@ -80,6 +104,7 @@ namespace TextOps.Api.Services.Interop
 
         private readonly IntPtr _libraryHandle;
         private readonly IntPtr _rawEngineContext;
+        private readonly NativeCircuitBreaker _nativeCircuitBreaker = new();
         private readonly object _lockRoot = new();
         private bool _disposed;
 
@@ -102,6 +127,11 @@ namespace TextOps.Api.Services.Interop
         /// </summary>
         /// <param name="mainDictDirectoryPath">The target absolute folder path containing dictionary files.</param>
         public ManagedSpellCheckService(string mainDictDirectoryPath)
+            : this(mainDictDirectoryPath, null)
+        {
+        }
+
+        public ManagedSpellCheckService(string mainDictDirectoryPath, string? nativeLibraryPath)
         {
             if (string.IsNullOrWhiteSpace(mainDictDirectoryPath))
             {
@@ -115,7 +145,9 @@ namespace TextOps.Api.Services.Interop
                              RuntimeInformation.IsOSPlatform(OSPlatform.OSX)     ? "libLexisCore.dylib" :
                              throw new PlatformNotSupportedException("The executing operating system platform is not supported.");
 
-            string libraryPath = Path.Join(AppContext.BaseDirectory, dllName);
+            string libraryPath = string.IsNullOrWhiteSpace(nativeLibraryPath)
+                ? Path.Join(AppContext.BaseDirectory, dllName)
+                : nativeLibraryPath;
 
             _libraryHandle = NativeLibrary.Load(libraryPath);
 
@@ -210,6 +242,11 @@ namespace TextOps.Api.Services.Interop
         /// Validates a targeted word string token against the underlying multi-tier unmanaged check structures.
         /// </summary>
         public SpellCheckResult VerifyWord(string word)
+        {
+            return _nativeCircuitBreaker.Execute(() => VerifyWordCore(word));
+        }
+
+        private SpellCheckResult VerifyWordCore(string word)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
 

@@ -31,6 +31,7 @@
  **************************************************************************************************/
 
 using System.ComponentModel.DataAnnotations;
+using System.Text;
 
 namespace StringConversionAPI.Models
 {
@@ -48,7 +49,7 @@ namespace StringConversionAPI.Models
         /// </value>
         /// <remarks>
         /// Marked explicitly as a nullable reference type (<c>string?</c>) to bypass the strict 
-        /// non-nullable model binding assertions enforced implicitly by the .NET 8 controller 
+        /// non-nullable model binding assertions enforced implicitly by the ASP.NET Core controller
         /// runtimes. This configuration shifts data validation responsibility directly onto downstream 
         /// processing services.
         /// </remarks>
@@ -66,6 +67,8 @@ namespace StringConversionAPI.Models
         /// the cross-boundary execution layers.
         /// </remarks>
         [Required]
+        [Range(1, 13)]
         public int Choice { get; set; }
+
     }
 }

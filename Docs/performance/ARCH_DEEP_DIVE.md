@@ -15,7 +15,7 @@ This document provides a technical analysis of how the **String Conversion Engin
 
 ## 1. CPU Architecture: The P vs. E Cluster Split
 
-The M2 chip utilizes a hybrid architecture that balances high-intensity computation with background system stability. Our testing reveals how the .NET 8 runtime and Native C++ engine utilize these clusters differently.
+The M2 chip utilizes a hybrid architecture that balances high-intensity computation with background system stability. Historical testing explored how the managed runtime and native C++ engine utilize these clusters differently.
 
 ### **The Efficiency (E) Cluster (CPUs 0-3)**
 
@@ -147,7 +147,7 @@ Testing at 8 threads reveals the Total Saturation Point of the M2 SoC. While raw
 
 ## Performance Benchmarks & Stress Validation
 
-The system was subjected to high-concurrency soak testing to validate the stability of the **C++ Native Bridge** and the **.NET 8 Garbage Collector** under extreme, sustained pressure.
+The system was subjected to high-concurrency soak testing to validate native bridge behavior and managed runtime resource usage under sustained pressure.
 
 ### Performance Summary
 

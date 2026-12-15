@@ -1,97 +1,156 @@
-cmake_minimum_required(VERSION 3.14)
-project(LexisEngine)
 
-set(CMAKE_CXX_STANDARD 17)
+cmake_minimum_required(VERSION 3.25)
+
+project(LexisEngine VERSION 2.0.0 LANGUAGES CXX)
+
+# ---------------------------------------------------------
+# 1. GLOBAL CONFIGURATION
+# ---------------------------------------------------------
+
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 enable_testing()
 
-# 1. SETUP EXTERNAL PATHS (ICU/Homebrew)
-set(ICU_ROOT "/opt/homebrew/opt/icu4c")
-list(APPEND CMAKE_PREFIX_PATH "${ICU_ROOT}" "/opt/homebrew")
+# ---------------------------------------------------------
+# 2. EXTERNAL DEPENDENCIES
+# ---------------------------------------------------------
 
-# 2. FIND DEPENDENCIES
+if(APPLE)
+    set(ICU_ROOT "/opt/homebrew/opt/icu4c")
+
+    list(APPEND CMAKE_PREFIX_PATH
+        "${ICU_ROOT}"
+        "/opt/homebrew"
+    )
+endif()
+
 find_package(ICU 78.3 REQUIRED COMPONENTS uc data)
 find_package(nuspell REQUIRED)
-find_package(GTest REQUIRED)
-include(GoogleTest)
 
-# Explicitly locate the absolute path to the nuspell binary
-find_library(NUSPELL_LIB NAMES nuspell PATHS "/opt/homebrew/lib")
+find_library(NUSPELL_LIB
+    NAMES nuspell
+    PATHS
+        "/opt/homebrew/lib"
+    REQUIRED
+)
+
+find_path(NUSPELL_INCLUDE_DIR
+    NAMES nuspell/dictionary.hxx
+    PATHS
+        "/opt/homebrew/include"
+    REQUIRED
+)
 
 # ---------------------------------------------------------
-# 3. LIBRARY: LexisCore (Business Logic Only)
+# 3. NATIVE LIBRARY: LexisCore
 # ---------------------------------------------------------
-add_library(LexisCore SHARED 
+
+add_library(LexisCore SHARED
     src/SpellChecker.cpp
 )
 
-target_compile_definitions(LexisCore PUBLIC 
-    DICTIONARY_PATH="${CMAKE_CURRENT_SOURCE_DIR}/vocabulary/dictionary.txt"
+target_compile_definitions(LexisCore
+    PUBLIC
+        DICTIONARY_PATH="${CMAKE_CURRENT_SOURCE_DIR}/vocabulary/dictionary.txt"
 )
 
-target_include_directories(LexisCore PUBLIC 
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "/opt/homebrew/include"
-    "${ICU_ROOT}/include"
+target_include_directories(LexisCore
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+
+    PRIVATE
+        "${NUSPELL_INCLUDE_DIR}"
 )
 
-target_link_libraries(LexisCore PRIVATE 
-    ${NUSPELL_LIB}  # Use the absolute path discovered above
-    ICU::uc 
-    ICU::data
+target_link_libraries(LexisCore
+    PRIVATE
+        "${NUSPELL_LIB}"
+        ICU::uc
+        ICU::data
 )
 
-# Ensure data directory exists for the library to use
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/vocabulary")
+set_target_properties(LexisCore PROPERTIES
+    OUTPUT_NAME "LexisCore"
+)
+
+# Ensure dictionary directory exists.
+file(MAKE_DIRECTORY
+    "${CMAKE_CURRENT_SOURCE_DIR}/vocabulary"
+)
 
 # ---------------------------------------------------------
-# 4. MAIN APPLICATION: LexisApp (The CLI Tool)
+# 4. CLI APPLICATION: LexisApp
 # ---------------------------------------------------------
-add_executable(LexisApp src/Export.cpp)
 
-# Direct dyld to look for dependent dylibs inside the same directory as the binary
+add_executable(LexisApp
+    src/Export.cpp
+)
+
+target_link_libraries(LexisApp
+    PRIVATE
+        LexisCore
+        ICU::uc
+        ICU::data
+)
+
 set_target_properties(LexisApp PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE
     INSTALL_RPATH "@loader_path"
 )
 
-target_link_libraries(LexisApp PRIVATE 
-    LexisCore
-    ICU::uc
-    ICU::data
-)
+# ---------------------------------------------------------
+# 5. GOOGLE TEST
+# ---------------------------------------------------------
 
-# ---------------------------------------------------------
-# 5. GOOGLETEST INTEGRATION
-# ---------------------------------------------------------
 include(FetchContent)
 
-set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+# GoogleMock is not required by the current test target.
+set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(
     googletest
-    URL https://github.com/google/googletest/archive/main.zip
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG v1.17.0
+    GIT_SHALLOW TRUE
 )
+
 FetchContent_MakeAvailable(googletest)
 
 # ---------------------------------------------------------
-# 6. TEST EXECUTABLE
+# 6. NATIVE TEST EXECUTABLE
 # ---------------------------------------------------------
+
 add_executable(runLexisTests
-    "/Users/nitishsingh/projects/word-case-api/Backend/TextOps.Service/tests/Lexis.Core.Tests/SpellCheckerTests.cpp"
+    "${PROJECT_SOURCE_DIR}/../../tests/Lexis.Core.Tests/SpellCheckerTests.cpp"
 )
 
-target_include_directories(runLexisTests PRIVATE 
-    "${PROJECT_SOURCE_DIR}/../../include"
+target_include_directories(runLexisTests
+    PRIVATE
+        "${PROJECT_SOURCE_DIR}/include"
 )
 
-# Explicitly link ICU to the test executable as well
-target_link_libraries(runLexisTests PRIVATE 
-    LexisCore 
-    gtest 
-    gtest_main 
-    ICU::uc 
-    ICU::data
+# GTest::gtest_main transitively links GTest::gtest.
+# Avoid separately linking gtest to prevent duplicate linkage.
+
+target_link_libraries(runLexisTests
+    PRIVATE
+        LexisCore
+        GTest::gtest_main
+        ICU::uc
+        ICU::data
 )
 
-add_test(NAME AllTests COMMAND runLexisTests)
+# ---------------------------------------------------------
+# 7. TEST DISCOVERY
+# ---------------------------------------------------------
+
+include(GoogleTest)
+
+gtest_discover_tests(
+    runLexisTests
+    DISCOVERY_MODE PRE_TEST
+)

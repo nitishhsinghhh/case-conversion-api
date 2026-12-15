@@ -1,4 +1,4 @@
-# .NET 8 API Gateway: Native Interop Service
+# .NET 11 API Gateway: Native Interop Service
 
 This module serves as the managed gateway for the Case Conversion ecosystem. It provides a robust, thread-safe ASP.NET Core REST API that orchestrates communication with the high-performance C++ native engine via Dynamic P/Invoke.
 
@@ -33,13 +33,13 @@ The .NET layer is designed as a stateless "Thin Wrapper" around the native binar
 
 * Dependency Injection (DI): Registered as a Scoped or Singleton service to manage the lifecycle of the native library handle.
 
-* Hardened Guardrails: Integrates with the native engine's 2MB buffer limit to prevent Heap Exhaustion or DoS attacks.
+* Hardened Guardrails: Integrates with the native engine's 5MB buffer limit to prevent heap exhaustion or abuse.
 
 ## Getting Started
 
 ### Prerequisites
 
-* .NET 8.0 SDK
+* .NET 11.0 SDK
 
 * Compiled C++ Shared Library (libProcessStringDLL) present in the project root or build output.
 
@@ -112,8 +112,8 @@ Successful Response (200 OK):
 | Feature              | Implementation                    | Architectural Justification                                                                                                                                        |
 |--------------------- |---------------------------------- |-----------------------------                                                                                                                                       |
 | Memory Cleanup       | `IDisposable` & `freeString`      | Implements the "Callee-Allocates, Caller-Frees" contract. Ensures unmanaged heap memory is reclaimed immediately after marshalling, achieving a zero-leak profile. |
-| ABI Safety           | `Marshal.PtrToStringAnsi`         | Performs a deep-copy of native memory into the managed garbage-collected (GC) heap. This decouples the .NET string lifecycle from the native buffer.               |
-| Boundary Protection  | Strict O(n) Length Checks         | Enforces a 2MB security gate at the native entry point. Prevents heap exhaustion and buffer overflow attacks before memory is allocated for strategies.            |
+| ABI Safety           | `Marshal.PtrToStringUTF8`         | Deep-copies native UTF-8 memory into a managed string, decoupling the managed string lifecycle from the native buffer. |
+| Boundary Protection  | Strict O(n) Length Checks         | Enforces a 5MB native security gate before allocating or processing a payload. |
 | Thread Safety        | Stateless Reentrancy              | The native engine is entirely stateless and stack-allocated, allowing the .NET ThreadPool to execute concurrent P/Invoke calls without mutex contention.           |
 
 ## Native Interop Architectural Principles
@@ -123,6 +123,21 @@ Successful Response (200 OK):
 This is a critical memory management strategy for interop. By exporting a `freeString` function from the C++ library and invoking it via a delegate within a .NET `finally` block, the system eliminates the primary cause of memory leaks.
 
 This ensures that unmanaged memory is explicitly released, as the .NET Garbage Collector cannot track or free memory allocated by the native engine.
+
+### Marshaling Details
+
+The managed service computes the UTF-8 byte length before native invocation:
+
+```csharp
+int byteCount = Encoding.UTF8.GetByteCount(input);
+IntPtr resultPtr = nativeProcess(input, byteCount, choice, traceId);
+string result = Marshal.PtrToStringUTF8(resultPtr) ?? string.Empty;
+```
+
+The `LPUTF8Str` marshalling attribute is used for managed-to-native string
+arguments. `len` must be a byte count, not a `System.String.Length` character
+count. The native return is copied into a managed string with
+`PtrToStringUTF8`, after which `freeString` releases the native buffer.
 
 ### 2. Dynamic Library Loading
 
@@ -145,7 +160,7 @@ This project implements **Distributed Tracing** to monitor the lifecycle of a re
 ### Prerequisites docker
 
 * Docker Desktop (for Jaeger backend)
-* .NET 8.0 SDK
+* .NET 11.0 SDK
 
 ### Setup Instructions
 

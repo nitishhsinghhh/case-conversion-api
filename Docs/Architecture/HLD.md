@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Case Conversion Platform is a polyglot text-processing system designed around a native C++17 execution engine integrated with a managed .NET 8 orchestration layer through a custom C-style ABI boundary.
+The Case Conversion Platform is a polyglot text-processing system designed around a native C++23 execution engine integrated with a managed .NET 11 orchestration layer through a custom C-style ABI boundary.
 
 The architecture demonstrates how performance-sensitive workloads can be executed in native code while leveraging modern managed infrastructure for API lifecycle management, authentication, observability, deployment automation, and cross-platform compatibility.
 
@@ -55,7 +55,7 @@ The primary design goals are:
                            │
                            ▼
              ┌──────────────────────────┐
-             │  Native C++17 Engine     │
+             │  Native C++23 Engine     │
              └──────────────────────────┘
 ```
 
@@ -63,7 +63,7 @@ The primary design goals are:
 
 ## Component Breakdown
 
-### 1. Native Execution Engine (C++17)
+### 1. Native Execution Engine (C++23)
 
 The native execution engine is the computational core of the platform.
 
@@ -128,14 +128,32 @@ Since .NET cannot directly consume C++ classes, a stable C-style ABI is exposed 
 * Marshaling compatibility
 * Platform independence
 
+#### Marshalling and Unmarshalling
+
+Inbound requests use UTF-8 marshalling:
+
+- .NET calculates the UTF-8 byte count.
+- The managed string is marshaled with `LPUTF8Str`.
+- `len` carries the UTF-8 byte length.
+- The conversion choice and trace ID are passed as primitive/UTF-8 values.
+
+Outbound native results are returned as `const char*` through `IntPtr`.
+The managed runtime copies the result with `Marshal.PtrToStringUTF8`.
+The native buffer is released only after copying, through `freeString`,
+usually in `finally` cleanup.
+
 ### Exported Contract
 
 ```cpp
 extern "C"
 {
-    char* processStringDLL(...);
+    const char* processStringDLL(
+        const char* input,
+        int len,
+        int choice,
+        const char* traceId);
 
-    void freeMemoryDLL(char*);
+    void freeString(char* str);
 }
 ```
 
@@ -148,7 +166,7 @@ extern "C"
 
 ---
 
-### 3. Managed Gateway (.NET 8)
+### 3. Managed Gateway (.NET 11)
 
 The ASP.NET Core layer acts as the orchestration boundary between external clients and native execution.
 
@@ -337,7 +355,7 @@ Client
 
 | Characteristic   | Implementation                    |
 | ---------------- | --------------------------------- |
-| Performance      | Native C++17 execution            |
+| Performance      | Native C++23 execution            |
 | Extensibility    | Strategy + Factory patterns       |
 | Memory Safety    | RAII + ownership contracts        |
 | Interoperability | Stable C ABI                      |

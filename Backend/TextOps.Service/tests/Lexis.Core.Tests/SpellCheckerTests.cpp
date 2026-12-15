@@ -110,6 +110,9 @@ TEST_F(SpellCheckerTest, PersistenceCheck) {
 
 TEST_F(SpellCheckerTest, NuspellSuggestions) {
   SpellChecker checker;
+  if (!checker.LoadDictionary("/usr/share/hunspell/en_US")) {
+    GTEST_SKIP() << "Nuspell dictionary is not available in this build.";
+  }
   if (checker.LoadDictionary("/usr/share/hunspell/en_US")) {
     SpellResult result = checker.Check("appple");
     EXPECT_FALSE(result.isCorrect);

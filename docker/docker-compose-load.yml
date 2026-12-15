@@ -35,7 +35,7 @@ services:
 
   # --- EDGE: Nginx Reverse Proxy / Load Balancer ---
   loadbalancer:
-    image: nginx:latest
+    image: nginx:stable-alpine
     ports:
       - "80:80"
     volumes:

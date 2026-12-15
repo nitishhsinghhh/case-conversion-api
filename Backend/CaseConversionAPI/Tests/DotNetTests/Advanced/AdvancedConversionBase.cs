@@ -26,6 +26,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 namespace CaseConversion.Tests.Integration;
@@ -196,10 +197,8 @@ public class AdvancedConversionTests : ApiTestBase
         // 6MB payload to trigger the native "ERROR_BUFFER_OVERFLOW_LIMIT_5MB"
         string oversizedInput = new string('x', 6 * 1024 * 1024);
         
-        var result = await ConvertAsync(oversizedInput, 1);
-
-        // This validates that our C# service and C++ DLL agree on the byte-limit
-        Assert.Equal("ERROR_BUFFER_OVERFLOW_LIMIT_5MB", result);
+        using var response = await PostConvertAsync(oversizedInput, 1);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
     }
 
     [Fact]

@@ -62,7 +62,7 @@ touch "$ROOT_DIR/src/Lexis.Core/include/transform/CaseConverter.hpp"
 touch "$ROOT_DIR/src/Lexis.Core/src/Export.cpp"
 
 #*********************************************************************/
-# 3. API Layer (.NET 8.0) - The Gateway                              */
+# 3. API Layer (.NET 11) - The Gateway                              */
 #*********************************************************************/
 log_info "Creating .NET API project structure (src/TextOps.Api)..."
 
@@ -104,8 +104,8 @@ cat <<EOF > "$ROOT_DIR/README.md"
 # $PROJECT_NAME
 
 High-performance Text Intelligence & Word-as-a-Service Platform.
-- **Lexis.Core**: C++20 Native Engine
-- **TextOps.Api**: .NET 8 REST Gateway
+- **Lexis.Core**: C++23 Native Engine
+- **TextOps.Api**: .NET 11 REST Gateway
 EOF
 fi
 

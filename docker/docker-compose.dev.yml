@@ -18,7 +18,7 @@
 # -----------------------------------------------------------------------------
 
 services:
-  # --- BACKEND: .NET 8 API + Native C++ Shared Library ---
+  # --- BACKEND: .NET 11 API + Native C++23 Shared Library ---
   backend:
     container_name: case-api-dev
     build:
@@ -38,7 +38,7 @@ services:
   # --- FRONTEND: React + TypeScript (Vite) ---
   frontend:
     container_name: case-ui-dev
-    image: node:20
+    image: node:24-alpine
     working_dir: /app
     volumes:
       - ../frontend:/app
