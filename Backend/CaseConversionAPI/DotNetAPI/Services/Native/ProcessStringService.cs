@@ -532,7 +532,9 @@ namespace StringConversionAPI.Services
                         return handle;
                     }
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (
+                    exception is DllNotFoundException ||
+                    exception is BadImageFormatException)
                 {
                     lastException = exception;
 
