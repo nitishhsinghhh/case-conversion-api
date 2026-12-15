@@ -1,0 +1,292 @@
+# ADR-045: Load Balancing and Container Orchestration
+
+## 1. Context
+
+The Case Conversion API consists of an ASP.NET Core managed application and a native C++ conversion engine exposed through a C ABI boundary.
+
+The application requires a deployment architecture capable of:
+
+- Routing incoming HTTP traffic to backend instances.
+- Supporting horizontal backend scaling.
+- Isolating native execution failures between independently hosted instances.
+- Managing backend availability and service discovery.
+- Controlling resource consumption under concurrent and batch workloads.
+- Supporting observability across infrastructure, managed execution, and native processing.
+
+A single backend process introduces a limited failure domain. A native access violation, process termination, or resource exhaustion can make that backend unavailable.
+
+A reverse proxy and independently deployed backend replicas provide an architectural foundation for improving availability and scaling.
+
+## 2. Decision
+
+NGINX is used as the HTTP reverse proxy and Layer 7 load-balancing entry point.
+
+Docker Compose provides container orchestration and internal service networking for the development and supported deployment topology.
+
+The intended backend load-balancing algorithm is least-connections.
+
+The architecture separates:
+
+1. External HTTP ingress.
+2. Reverse proxy and request routing.
+3. Managed ASP.NET Core request processing.
+4. Native C++ conversion execution.
+
+Backend replicas must be independently running application processes with their own native library instances and process memory.
+
+## 3. Load-Balancing Strategy
+
+NGINX uses the `least_conn` upstream directive.
+
+The algorithm selects an upstream server with the fewest active connections, subject to NGINX's upstream selection rules.
+
+This is appropriate when request processing durations vary, as may happen with different text sizes and batch workloads.
+
+However, active connection count is only an approximation of backend load.
+
+It does not directly measure:
+
+- CPU utilization.
+- Native execution duration.
+- Managed thread-pool pressure.
+- Memory consumption.
+- Application queue depth.
+- Batch-processing cost.
+
+Application-level concurrency limits and resource controls remain necessary.
+
+## 4. Service Discovery and Replica Management
+
+Docker Compose service names provide internal service discovery.
+
+NGINX must be configured and validated to discover the intended backend instances.
+
+A static upstream hostname must not be assumed to provide continuous discovery of newly created or replaced containers.
+
+The deployment configuration must explicitly address:
+
+- DNS resolution behavior.
+- Backend replica replacement.
+- Upstream address refresh.
+- Container startup and readiness.
+- Replica scaling behavior.
+- NGINX compatibility with the selected discovery mechanism.
+
+The presence of `deploy.replicas` alone does not establish that the desired number of containers is running under standard Docker Compose.
+
+The actual replica count must be verified at runtime.
+
+## 5. Native Execution Isolation
+
+Each backend replica hosts an independent ASP.NET Core process and native C++ library instance.
+
+Consequently:
+
+- Native heap allocations are process-local.
+- Native library state is process-local unless external shared state is introduced.
+- A native process crash affects its hosting backend instance.
+- Other independently running replicas may continue serving requests.
+
+NGINX cannot recover an already executing native crash.
+
+The architecture therefore relies on process isolation, backend availability detection, and sufficient surviving capacity.
+
+This design does not eliminate application defects or guarantee uninterrupted service.
+
+## 6. Health and Readiness
+
+NGINX liveness and application readiness are separate concepts.
+
+An NGINX-local health endpoint verifies that the proxy is responsive. It does not establish that the managed application or native engine is operational.
+
+The backend should expose an application health endpoint that validates the required startup dependencies.
+
+Readiness should account for:
+
+- ASP.NET Core application initialization.
+- Native library availability.
+- Required native exports.
+- Native initialization state.
+- Required configuration and dictionary dependencies.
+- Other mandatory runtime dependencies.
+
+The orchestration and routing layers should use appropriate health information before admitting application traffic.
+
+## 7. Concurrency and Backpressure
+
+Load balancing alone does not provide application-level admission control.
+
+The managed application must enforce appropriate limits for:
+
+- Concurrent requests.
+- Concurrent native operations.
+- Batch-processing concurrency.
+- Request payload size.
+- Processing duration.
+- Queue capacity.
+
+When capacity is exhausted, the application should reject or defer excess work according to a documented overload policy.
+
+HTTP 429 or 503 responses may be used where appropriate.
+
+Unbounded request accumulation must not be used as a substitute for capacity management.
+
+## 8. Graceful Shutdown and Deployment
+
+Backend instances must support controlled shutdown.
+
+The deployment lifecycle should account for:
+
+1. Removal of an instance from new traffic.
+2. Completion or controlled termination of in-flight requests.
+3. Managed application shutdown.
+4. Native resource cleanup.
+5. Container termination within the configured grace period.
+
+Native operations must not be assumed to support safe interruption unless cancellation behavior is explicitly implemented and validated.
+
+Rolling replacement should preserve sufficient healthy backend capacity.
+
+## 9. Observability
+
+The deployment architecture should support correlation across:
+
+- NGINX request processing.
+- ASP.NET Core request handling.
+- Managed-to-native interop.
+- Native conversion execution.
+- Container runtime events.
+
+The observability implementation should capture:
+
+- Request rate and error rate.
+- P50, P95, and P99 latency.
+- Upstream connection failures.
+- Backend availability.
+- Native execution duration.
+- Managed and native memory usage.
+- CPU utilization.
+- Container restart count.
+- Batch-processing behavior.
+
+OpenTelemetry trace context and correlation identifiers should be propagated across the managed application boundary.
+
+Sensitive request payloads must not be logged by default.
+
+## 10. Security Considerations
+
+The deployment must follow the security controls defined in ADR-034.
+
+Additional infrastructure controls include:
+
+- Explicit NGINX image version pinning.
+- Restricted container privileges.
+- CPU and memory limits.
+- Request-size enforcement.
+- Trusted proxy configuration.
+- TLS termination and certificate management.
+- Restricted exposure of health and management endpoints.
+- Secure configuration and secret handling.
+- Container image vulnerability assessment.
+
+Forwarded request headers must only be trusted when received through configured trusted proxy boundaries.
+
+## 11. Consequences
+
+### Positive
+
+- Separates external ingress from application execution.
+- Provides a foundation for horizontal scaling.
+- Improves process-level failure isolation.
+- Supports centralized HTTP routing.
+- Allows independent backend instance replacement.
+- Provides a foundation for infrastructure-level observability.
+
+### Trade-offs
+
+- Introduces an additional infrastructure component.
+- Requires reliable service discovery.
+- Adds operational complexity.
+- Requires explicit readiness and shutdown handling.
+- Requires capacity planning across replicas.
+- Does not eliminate native application failures.
+- Least-connections does not guarantee optimal CPU or memory distribution.
+
+## 12. Validation Requirements
+
+Before production acceptance, validate:
+
+1. NGINX configuration syntax.
+2. Backend DNS discovery.
+3. Actual replica count.
+4. Replica replacement and discovery.
+5. Backend readiness behavior.
+6. Native library loading in every replica.
+7. Native failure isolation.
+8. Graceful shutdown.
+9. Overload and backpressure behavior.
+10. P95/P99 latency under representative workloads.
+11. Memory stability under sustained load.
+12. Observability and trace propagation.
+
+The deployment must be validated against the actual Docker runtime and NGINX version.
+
+## 13. Alternatives Considered
+
+### Round Robin
+
+Simple distribution based on request sequence.
+
+Not selected as the intended strategy because request processing durations may vary.
+
+### IP Hash
+
+Provides client-address-based affinity.
+
+Not selected because the conversion API is designed to be stateless and does not require sticky sessions.
+
+### Layer 4 Load Balancing
+
+Operates at the transport layer.
+
+Not selected as the primary ingress strategy because HTTP-level routing and request metadata are required.
+
+### Single Backend Deployment
+
+Simpler operational model, but retains a single application-process failure domain and limited horizontal scalability.
+
+Retained as a valid development and small-scale deployment configuration.
+
+## 14. Implementation Status
+
+The repository currently contains NGINX reverse-proxy configuration and a Docker Compose load-balancer topology.
+
+The following must be independently verified before being classified as production-ready:
+
+- Dynamic backend discovery.
+- Actual multi-replica operation.
+- Application readiness integration.
+- Active upstream health behavior.
+- Graceful deployment and shutdown.
+- Production capacity and resilience.
+
+Configuration presence alone is not evidence of runtime behavior.
+
+## 15. References
+
+- NGINX upstream module documentation: https://nginx.org/en/docs/http/ngx_http_upstream_module.html
+
+- NGINX proxy module documentation: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+
+- Docker Compose documentation: https://docs.docker.com/compose/
+- ASP.NET Core health checks: https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/health-checks
+
+- OpenTelemetry documentation: https://opentelemetry.io/docs/
+
+---
+
+### Decision Summary
+
+NGINX Layer 7 reverse proxying with least-connections balancing and Docker-based backend orchestration is the selected architectural direction for the Case Conversion API.
+
+Production readiness depends on validated replica discovery, backend health, native process isolation, controlled concurrency, graceful shutdown, security controls, and measurable operational behavior.
