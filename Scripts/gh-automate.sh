@@ -1,63 +1,36 @@
+
 #!/bin/bash
 #*********************************************************************/
-# SYSTEM      : GitHub Workflow Automation Framework                 */
-# SUBSYSTEM   : Pull Request Lifecycle Orchestrator                  */
-# COMPONENT   : gh-automate                                          */
-# VERSION     : 1.8                                                  */
-#                                                                    */
-# DESCRIPTION : Automates Git branch lifecycle management and        */
-#               GitHub Pull Request operations. Performs branch      */
-#               preparation, commit orchestration, remote sync,      */
-#               PR creation, CI/CD monitoring, merge execution,      */
-#               and local repository synchronization.                */
-#                                                                    */
-# FEATURES    :                                                      */
-#               * Branch creation and checkout                       */
-#               * Automated staging and commit management            */
-#               * Remote synchronization with lease protection       */
-#               * GitHub Pull Request creation and tracking          */
-#               * Live CI/CD monitoring via GitHub CLI               */
-#               * Administrative squash merge support                */
-#               * Automatic local main branch synchronization        */
-#                                                                    */
-# SIDE EFFECTS: Pushes commits to remote repositories, creates       */
-#               GitHub Pull Requests, merges approved changes,       */
-#               deletes merged branches, and updates local state.    */
-#                                                                    */
-# LICENSE     : Apache License, Version 2.0                          */
-#               Licensed under the Apache License, Version 2.0.      */
-#               You may obtain a copy of the License at              */
-#               http://www.apache.org/licenses/LICENSE-2.0           */
-#                                                                    */
-# AUTHOR      : Nitish Singh (nitishhsinghhh)                        */
-# CONTACT     : me.singhnitish@yandex.com                            */
-#                                                                    */
-# DEPENDENCIES:                                                      */
-#               * Git                                                */
-#               * GitHub CLI (gh)                                    */
-#               * GitHub Authentication Session                      */
-#                                                                    */
-# REVISION HISTORY:                                                  */
-# ------------------------------------------------------------------ */
-# Ver  Date        Author           Description                      */
-# ---  ----------  --------------   -------------------------------- */
-# 1.0  2026-04-14  Nitish Singh     Initial Automation Workflow      */
-# 1.1  2026-05-09  Nitish Singh     Added Architecture Sync Checks   */
-# 1.2  2026-05-09  Nitish Singh     Added Manual Approval Gate       */
-# 1.3  2026-05-09  Nitish Singh     Added Browser PR Monitoring      */
-# 1.4  2026-05-09  Nitish Singh     Added GitHub Checks Tracking     */
-# 1.5  2026-05-09  Nitish Singh     Added Structured Logging         */
-# 1.6  2026-05-09  Nitish Singh     Added Auth & Dependency Checks   */
-# 1.7  2026-05-21  Nitish Singh     Added Retry & API Resilience     */
-# 1.8  2026-05-30  Nitish Singh     Standardized Header Format and   */
-#                                   Lifecycle Documentation          */
+# SYSTEM      : GitHub Workflow Automation Framework
+# SUBSYSTEM    : Pull Request Lifecycle Orchestrator
+# COMPONENT   : gh-automate
+# VERSION     : 2.0
+#
+# DESCRIPTION : Automates Git branch preparation, commit orchestration,
+#               GitHub Pull Request creation, CI monitoring, optional
+#               squash merging, and local branch synchronization.
+#
+# FEATURES    :
+#               * Branch creation and checkout
+#               * Interactive staging and commit management
+#               * Remote branch synchronization
+#               * GitHub Pull Request creation and tracking
+#               * CI/CD monitoring via GitHub CLI
+#               * Interactive squash merge
+#               * Default branch synchronization
+#               * Read-only dry-run execution mode
+#
+# DRY-RUN     : --dry-run previews the workflow without changing Git
+#               state or performing GitHub mutations.
+#
+# LICENSE     : Apache License, Version 2.0
+# AUTHOR      : Nitish Singh (nitishhsinghhh)
 #*********************************************************************/
 
 set -euo pipefail
 
-#*********************************************************************/
-# Logging Utilities                                                  */
-#*********************************************************************/
+VERSION="1.9"
+DRY_RUN=false
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -70,41 +43,98 @@ timestamp() {
 }
 
 log_info() {
-    echo -e "${BLUE}[$(timestamp)] [INFO]${NC} $1"
+    printf '%b\n' "${BLUE}[$(timestamp)] [INFO]${NC} $1"
 }
 
 log_warn() {
-    echo -e "${YELLOW}[$(timestamp)] [WARN]${NC} $1"
+    printf '%b\n' "${YELLOW}[$(timestamp)] [WARN]${NC} $1"
 }
 
 log_error() {
-    echo -e "${RED}[$(timestamp)] [ERROR]${NC} $1"
+    printf '%b\n' "${RED}[$(timestamp)] [ERROR]${NC} $1" >&2
 }
 
 log_success() {
-    echo -e "${GREEN}[$(timestamp)] [SUCCESS]${NC} $1"
+    printf '%b\n' "${GREEN}[$(timestamp)] [SUCCESS]${NC} $1"
+}
+
+usage() {
+    cat <<EOF
+GitHub Workflow Automation Framework v${VERSION}
+
+Usage:
+  ./Scripts/gh-automate.sh [--dry-run] <branch-name> <pr-title>
+
+Options:
+  --dry-run    Preview the workflow without making changes.
+  --help       Display this help message.
+
+Examples:
+  ./Scripts/gh-automate.sh --dry-run \\
+    feature/example \\
+    "feat: add example"
+
+  ./Scripts/gh-automate.sh \\
+    feature/example \\
+    "feat: add example"
+EOF
 }
 
 #*********************************************************************/
-# Dependency Validation                                              */
+# Argument Validation
+#*********************************************************************/
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+    usage
+    exit 0
+fi
+
+if [[ "${1:-}" == "--dry-run" ]]; then
+    DRY_RUN=true
+    shift
+fi
+
+if [[ $# -ne 2 ]]; then
+    log_error "Invalid arguments."
+    usage
+    exit 1
+fi
+
+BRANCH="$1"
+MESSAGE="$2"
+
+if [[ -z "$BRANCH" || -z "$MESSAGE" ]]; then
+    log_error "Branch name and PR title cannot be empty."
+    exit 1
+fi
+
+if ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
+    log_error "Invalid Git branch name: $BRANCH"
+    exit 1
+fi
+
+#*********************************************************************/
+# Dependency Validation
 #*********************************************************************/
 
 log_info "Validating required dependencies..."
 
-if ! command -v git >/dev/null 2>&1; then
-    log_error "Git is not installed or not available in PATH."
+for dependency in git gh; do
+    if ! command -v "$dependency" >/dev/null 2>&1; then
+        log_error "$dependency is not installed or unavailable in PATH."
+        exit 1
+    fi
+done
+
+if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
+    log_error "Current directory is not a Git repository."
     exit 1
 fi
 
-if ! command -v gh >/dev/null 2>&1; then
-    log_error "GitHub CLI (gh) is not installed or not available in PATH."
-    exit 1
-fi
-
-log_success "Required CLI dependencies detected."
+log_success "Required dependencies detected."
 
 #*********************************************************************/
-# GitHub Authentication Validation                                   */
+# GitHub Authentication
 #*********************************************************************/
 
 log_info "Validating GitHub CLI authentication..."
@@ -118,10 +148,8 @@ fi
 log_success "GitHub CLI authentication verified."
 
 #*********************************************************************/
-# Git Remote Validation                                              */
+# Remote Validation
 #*********************************************************************/
-
-log_info "Validating git remote configuration..."
 
 if ! git remote get-url origin >/dev/null 2>&1; then
     log_error "Git remote 'origin' is not configured."
@@ -131,138 +159,234 @@ fi
 log_success "Git remote configuration verified."
 
 #*********************************************************************/
-# Input Validation                                                   */
+# Workflow Information
 #*********************************************************************/
 
-BRANCH=$1
-MESSAGE=$2
+CURRENT_BRANCH="$(git branch --show-current)"
 
-if [ -z "$BRANCH" ] || [ -z "$MESSAGE" ]; then
-    log_error "Missing arguments."
-    echo "Usage: ./gh-automate.sh <branch-name> <message>"
+log_info "Starting GitHub PR workflow."
+log_info "Version: $VERSION"
+log_info "Current branch: ${CURRENT_BRANCH:-DETACHED}"
+log_info "Target branch: $BRANCH"
+log_info "PR title: $MESSAGE"
+
+#*********************************************************************/
+# Dry-Run Execution
+#*********************************************************************/
+
+if [[ "$DRY_RUN" == true ]]; then
+    echo
+    log_warn "DRY-RUN MODE ENABLED"
+    log_warn "No repository or GitHub changes will be performed."
+    echo
+
+    log_info "Checking current working tree..."
+    git status --short
+
+    log_info "Previewing unstaged changes..."
+    git diff --stat
+
+    log_info "Previewing staged changes..."
+    git diff --cached --stat
+
+    log_info "Checking untracked files..."
+    git ls-files --others --exclude-standard
+
+    echo
+    log_info "Planned workflow:"
+    echo "  1. Checkout or create branch: $BRANCH"
+    echo "  2. Stage selected working-tree changes."
+    echo "  3. Create commit: $MESSAGE"
+    echo "  4. Push branch to origin."
+    echo "  5. Create or locate GitHub Pull Request."
+    echo "  6. Monitor GitHub Actions and required checks."
+    echo "  7. Request interactive squash-merge approval."
+    echo "  8. Synchronize the repository default branch."
+
+    echo
+    log_success "Dry-run completed successfully."
+    log_success "No Git or GitHub mutations were performed."
+    exit 0
+fi
+
+#*********************************************************************/
+# 1. Branch Preparation
+#*********************************************************************/
+
+echo
+log_info "Preparing feature branch..."
+
+if [[ "$CURRENT_BRANCH" == "$BRANCH" ]]; then
+    log_info "Already on target branch: $BRANCH"
+
+elif git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+    log_info "Switching to existing branch: $BRANCH"
+    git switch "$BRANCH"
+
+else
+    log_info "Creating feature branch: $BRANCH"
+    git switch -c "$BRANCH"
+fi
+
+#*********************************************************************/
+# 2. Staging and Commit
+#*********************************************************************/
+
+echo
+log_info "Current working-tree changes:"
+git status --short
+
+echo
+log_warn "The following operation stages ALL working-tree changes."
+log_warn "Review the status above, including unrelated files."
+
+read -r -p "Type STAGE to continue: " STAGE_CONFIRMATION
+
+if [[ "$STAGE_CONFIRMATION" != "STAGE" ]]; then
+    log_warn "Staging cancelled."
+    exit 0
+fi
+
+git add --all
+
+if ! git diff --cached --quiet; then
+    echo
+    log_info "Staged changes:"
+    git diff --cached --stat
+
+    read -r -p "Type COMMIT to create the commit: " COMMIT_CONFIRMATION
+
+    if [[ "$COMMIT_CONFIRMATION" != "COMMIT" ]]; then
+        log_warn "Commit cancelled. Staged changes have been retained."
+        exit 0
+    fi
+
+    git commit -m "$MESSAGE"
+else
+    log_warn "No staged changes available for commit."
+fi
+
+#*********************************************************************/
+# 3. Push and Pull Request Creation
+#*********************************************************************/
+
+echo
+log_info "Pushing feature branch..."
+
+git push --set-upstream origin "$BRANCH"
+
+log_info "Checking for an existing Pull Request..."
+
+PR_URL="$(gh pr view "$BRANCH" --json url --jq '.url' 2>/dev/null || true)"
+
+if [[ -z "$PR_URL" ]]; then
+    log_info "Creating GitHub Pull Request..."
+
+    PR_BODY=$(cat <<EOF
+## Summary
+
+Introduce a Bash-based Git and GitHub CLI automation utility for
+coordinating the pull request lifecycle.
+
+## Key Changes
+
+- Add Scripts/gh-automate.sh.
+- Automate feature-branch preparation and commit orchestration.
+- Integrate GitHub CLI for pull request creation and check monitoring.
+- Support interactive squash-merge orchestration.
+- Synchronize the repository default branch after merging.
+- Include a read-only dry-run mode.
+
+## Validation
+
+- Bash syntax validation using bash -n.
+- Git whitespace validation using git diff --check.
+- Executable permission verification.
+- Dry-run workflow validation.
+
+## Notes
+
+The dry-run mode previews the workflow without performing Git or
+GitHub mutations. Merge execution requires successful CI checks and
+explicit interactive approval.
+EOF
+)
+
+    PR_URL="$(gh pr create \
+        --base "$(gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name')" \
+        --head "$BRANCH" \
+        --title "$MESSAGE" \
+        --body "$PR_BODY")"
+else
+    log_info "Existing Pull Request found: $PR_URL"
+fi
+
+PR_NUMBER="$(gh pr view "$BRANCH" --json number --jq '.number')"
+
+log_success "Pull Request available: $PR_URL (#$PR_NUMBER)"
+
+#*********************************************************************/
+# 4. CI/CD Verification
+#*********************************************************************/
+
+echo
+log_info "Monitoring Pull Request checks..."
+
+if ! gh pr checks "$PR_NUMBER" --watch; then
+    log_error "CI checks failed or could not be verified."
+    log_error "Merge operation will not proceed."
     exit 1
 fi
 
-log_info "Starting PR Workflow: $BRANCH"
+log_success "Pull Request checks completed successfully."
 
 #*********************************************************************/
-# 1. Prepare Branch                                                  */
+# 5. Interactive Merge Approval
 #*********************************************************************/
 
-log_info "Preparing branch..."
+echo
+log_info "Pull Request is ready for review."
+log_info "Merge strategy: Squash"
 
-if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
-    log_info "Switching to existing branch: $BRANCH"
-    git checkout "$BRANCH"
-else
-    log_info "Creating new branch: $BRANCH"
-    git checkout -b "$BRANCH"
+read -r -p "Type MERGE to approve squash merge: " MERGE_CONFIRMATION
+
+if [[ "$MERGE_CONFIRMATION" != "MERGE" ]]; then
+    log_warn "Merge cancelled. Pull Request remains open."
+    exit 0
 fi
 
-log_info "Staging changes..."
-git add . -A
-
-log_info "Creating commit..."
-git commit -m "$MESSAGE" || log_warn "No changes to commit."
-
 #*********************************************************************/
-# 2. Push & Create PR                                                */
+# 6. Squash Merge
 #*********************************************************************/
 
-# CRITICAL AUTOMATION FIX: Sync the specific remote tracking reference to local
-# index to guarantee --force-with-lease never encounters a (stale info) rejection.
-log_info "Synchronizing remote tracking references..."
-git fetch origin "$BRANCH" >/dev/null 2>&1 || log_warn "Remote branch tracking signature not established yet."
-
-log_info "Pushing branch to remote..."
-git push origin "$BRANCH" --force-with-lease
-
-log_info "Creating GitHub Pull Request..."
-
-PR_URL=$(gh pr create \
-    --title "$MESSAGE" \
-    --body "Automated standardization and cleanup." \
-    --fill)
-
-if [ -z "$PR_URL" ]; then
-    PR_URL=$(gh pr view --json url -q ".url")
-fi
-
-PR_NUMBER=$(echo "$PR_URL" | grep -oE '[0-9]+$')
-
-log_success "PR Active: $PR_URL (#$PR_NUMBER)"
-
-#*********************************************************************/
-# 3. CI/CD Verification Gate                                         */
-#*********************************************************************/
-
-echo
-log_info "CI/CD pipeline is now running..."
-log_info "Monitoring GitHub Actions and required checks locally."
-
-echo
-echo "Tracking:"
-echo "  - GitHub Actions"
-echo "  - CodeQL analysis"
-echo "  - Security validation"
-echo "  - Required status checks"
-echo
-
-log_info "Allowing GitHub Actions to initialize..."
-sleep 30
-
-# ENTERPRISE RESILIENCE LOOP: Handle network issues or GitHub API 502 Bad Gateway drops cleanly
-RETRY_COUNT=0
-MAX_RETRIES=12
-
-while true; do
-    CHECKS_COUNT=$(gh pr checks "$PR_NUMBER" 2>/dev/null | wc -l | tr -d '[:space:]' || echo "0")
-    if [ "$CHECKS_COUNT" -gt 0 ]; then
-        break
-    fi
-
-    RETRY_COUNT=$((RETRY_COUNT + 1))
-    if [ "$RETRY_COUNT" -ge "$MAX_RETRIES" ]; then
-        log_warn "GitHub Engine API did not report checks within window. Proceeding to manual stream check..."
-        break
-    fi
-
-    log_warn "Waiting for remote pipeline orchestration to register checks (Attempt $RETRY_COUNT/$MAX_RETRIES)..."
-    sleep 10
-done
-
-log_success "CI/CD checks resolved."
-
-# Streams live pipeline statuses to terminal
-gh pr checks "$PR_NUMBER" --watch || log_warn "Live stream interrupted. Please confirm pipeline completion manually."
-
-echo
-log_info "Review the final status above."
-log_info "Required checks must satisfy the repository's merge policy."
-echo
-
-read -p "Press [Enter] to execute administrative squash merge..." RunCommand
-
-#*********************************************************************/
-# 4. Merge & Cleanup                                                 */
-#*********************************************************************/
-
-log_info "Merging PR #$PR_NUMBER..."
+log_info "Executing squash merge..."
 
 gh pr merge "$PR_NUMBER" \
     --squash \
-    --delete-branch \
-    --admin
+    --delete-branch
 
 log_success "Pull Request merged successfully."
 
 #*********************************************************************/
-# 5. Sync Main                                                       */
+# 7. Default Branch Synchronization
 #*********************************************************************/
 
-log_info "Synchronizing local main branch..."
+log_info "Resolving repository default branch..."
 
-git checkout main
-git pull --ff-only origin main
+DEFAULT_BRANCH="$(gh repo view \
+    --json defaultBranchRef \
+    --jq '.defaultBranchRef.name')"
 
-log_success "Workflow Complete. Local Environment Synced."
+if [[ -z "$DEFAULT_BRANCH" ]]; then
+    log_error "Unable to determine repository default branch."
+    exit 1
+fi
+
+log_info "Synchronizing local branch: $DEFAULT_BRANCH"
+
+git fetch origin "$DEFAULT_BRANCH"
+git switch "$DEFAULT_BRANCH"
+git pull --ff-only origin "$DEFAULT_BRANCH"
+
+log_success "Workflow completed successfully."
+log_success "Local repository synchronized with origin/$DEFAULT_BRANCH."
