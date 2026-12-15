@@ -133,7 +133,7 @@ namespace StringConversionAPI.Services
 
             foreach (string candidate in candidates)
             {
-                string fullPath = Path.Combine(
+                string fullPath = Path.Join(
                     AppContext.BaseDirectory,
                     candidate);
 
