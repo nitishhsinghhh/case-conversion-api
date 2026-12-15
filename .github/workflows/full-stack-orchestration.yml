@@ -457,9 +457,8 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f "publish/CaseConversionAPI.dll" ]; then
-            echo "::error::Published API assembly missing."
-            echo "Check the actual .NET publish assembly name."
+          if [ ! -f "publish/DotNetAPI.dll" ]; then
+            echo "::error::Published API assembly missing: publish/DotNetAPI.dll"
             find publish -maxdepth 2 -type f
             exit 1
           fi
