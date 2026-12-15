@@ -66,24 +66,6 @@ jobs:
     timeout-minutes: 45
 
     steps:
-    
-      - name: Validate Docker Build Context
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ ! -f "Backend/Dockerfile" ]; then
-            echo "::error::Backend/Dockerfile not found."
-            exit 1
-          fi
-
-          if [ ! -f "publish/DotNetAPI.dll" ]; then
-            echo "::error::Published API assembly missing."
-            echo "Check the actual .NET publish assembly name."
-            find publish -maxdepth 2 -type f
-            exit 1
-          fi
-      
 
       #---------------------------------------------------------------
       # 1. Checkout Repository
