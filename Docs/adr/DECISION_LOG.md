@@ -1,8 +1,6 @@
 # Architectural Decision Records
 
-This directory contains current, focused architectural decisions. Historical
-decisions remain grouped below for traceability. Where a record describes a
-platform baseline, it applies to the component identified in that record.
+This directory contains current, focused architectural decisions. Historical decisions remain grouped below for traceability. Where a record describes a platform baseline, it applies to the component identified in that record.
 
 ## Current Decisions
 
@@ -22,12 +20,11 @@ platform baseline, it applies to the component identified in that record.
 | [ADR-042](ADR-042-component-migration-separation.md) | Keep TextOps/Lexis as a separately governed migration | Accepted |
 | [ADR-043](ADR-043-program-hosting-and-legacy-startup.md) | Use minimal hosting and deprecate duplicate startup configuration | Accepted |
 | [ADR-044](ADR-044-grpc-readiness.md) | Defer gRPC activation until a registered implementation exists | Accepted |
+| [ADR-045](ADR-045-load-balancing-and-orchestration.md) | Define load balancing and container orchestration for scalable API deployment | Accepted |
 
 ## Superseded or Component-Specific Decisions
 
-The following decisions describe earlier platform baselines and hardware-specific
-experiments. They are retained for historical context and are not the current
-baseline unless a current ADR explicitly confirms the decision:
+The following decisions describe earlier platform baselines and hardware-specific experiments. They are retained for historical context and are not the current baseline unless a current ADR explicitly confirms the decision:
 
 - P/Invoke versus gRPC for in-process native calls.
 - Callee-allocates/caller-frees native memory ownership.
@@ -36,5 +33,4 @@ baseline unless a current ADR explicitly confirms the decision:
 - Docker, NGINX, OpenTelemetry, and environment-promotion choices.
 - GoogleTest, CMake, and GitHub Actions tooling decisions.
 
-Release-specific documents under [../releases](../releases/) remain the source
-of truth for the technologies used by each historical release.
+Release-specific documents under [../releases](../releases/) remain the source of truth for the technologies used by each historical release.
