@@ -49,6 +49,7 @@ env:
   DOTNET_TFM: "net11.0"
 
   CXX_STANDARD: "23"
+  CMAKE_VERSION: "4.5.1"
 
 jobs:
 
@@ -227,7 +228,7 @@ jobs:
             DOTNET_VERSION=${{ env.DOTNET_VERSION }}
             DOTNET_TFM=${{ env.DOTNET_TFM }}
             CXX_STANDARD=${{ env.CXX_STANDARD }}
-
+            CMAKE_VERSION=${{ env.CMAKE_VERSION }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
