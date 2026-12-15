@@ -177,12 +177,6 @@ This project follows a strict **Architectural Decision Log (ADL)** to document t
 
 **[View the Full Architectural Decision Log (ADL) →](Docs/adr/DECISION_LOG.md)**
 
-### Key Decisions at a Glance
-
-* **Interop Strategy (ADR 001):** In-process **P/Invoke** selected over gRPC/Sockets to achieve sub-microsecond in-process latency.
-* **Memory Safety (ADR 002):** **Callee-Allocated** contract ensures C++ governs buffer creation while .NET handles lifecycle disposal via exported `free` delegates.
-* **Hardware Alignment (ADR 003):** Threading model explicitly tuned for **Apple M2 P-Core saturation**, avoiding efficiency core overhead.
-
 ---
 
 ### CI/CD & Deployment Pipeline
