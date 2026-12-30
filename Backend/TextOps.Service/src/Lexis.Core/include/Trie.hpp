@@ -1,31 +1,36 @@
+
 // SPDX-License-Identifier: Apache-2.0
 
 /*********************************************************************/
-/* File        : Trie.hpp                                            */
-/* Author      : Nitish Singh                                        */
-/* Created     : 2026-05-20                                          */
+/* File              : Trie.hpp                                      */
+/* Author            : Nitish Singh                                  */
+/* Created           : 2026-05-20                                    */
 /*                                                                   */
-/* Copyright (c) 2016-2026 Nitish Singh                              */
-/* Licensed under the Apache License, Version 2.0                    */
-/* See LICENSE file in project root for license information           */
+/* Copyright         : (c) 2016-2026 Nitish Singh                    */
+/* License           : Apache License, Version 2.0                   */
+/* License Info      : See LICENSE file in project root              */
 /*                                                                   */
-/* Module      : Core/Text                                           */
-/* Component   : Spell Check Engine                                  */
-/* Thread Safe : No (Concurrent reads safe, writes mutating trie not) */
-/* Complexity  : O(m) for lookup/insert where m is word length       */
-/* API Status  : Stable                                              */
-/* Exception Safety : Basic Guarantee                                */
+/* Module            : Core/Text                                     */
+/* Component         : Spell Check Engine                            */
+/* Thread Safety     : No (Concurrent reads are safe; trie mutations */
+/*                     require synchronization)                      */
+/* Complexity        : O(m) for lookup and insertion, where m is     */
+/*                     word length                                   */
+/* API Status        : Stable                                        */
+/* Exception Safety  : Basic Guarantee                               */
 /*                                                                   */
-/* Description : Header file providing a minimal, fast Trie-based     */
-/*               dictionary structure for standalone lookups.        */
+/* Description       : Provides a lightweight trie-based dictionary  */
+/*                     structure for standalone word lookups and    */
+/*                     validation operations.                        */
 /*                                                                   */
-/* Notes       : Lightweight version omitting heavy dynamic backends. */
+/* Notes             : Lightweight implementation without external   */
+/*                     dictionary backends or dynamic dependencies.  */
 /*                                                                   */
-/* Revision History:                                                 */
+/* Revision History  :                                               */
 /* ----------------------------------------------------------------- */
-/* Version    Date        Author          Description                */
+/* Version   Date        Author          Description                 */
 /* ----------------------------------------------------------------- */
-/* 1.0        2026-05-20  Nitish Singh    Initial implementation     */
+/* 1.0       2026-05-20  Nitish Singh    Initial implementation      */
 /*********************************************************************/
 
 #ifndef LEXIS_TRIE_HPP
@@ -35,16 +40,19 @@
 /* Dependencies                                                      */
 /*********************************************************************/
 
+#include <memory>
 #include <string>
 #include <unordered_map>
-#include <memory>
 #include <vector>
 
 namespace Lexis::SpellCheck {
 
 /**
  * @struct TrieNode
- * @brief Internal node structure for the local lookup dictionary.
+ * @brief Represents a character node within the internal trie.
+ *
+ * Maintains character-to-node mappings and tracks whether a node
+ * represents the end of a valid dictionary word.
  */
 struct TrieNode {
     std::unordered_map<char, std::shared_ptr<TrieNode>> children;
@@ -53,34 +61,45 @@ struct TrieNode {
 
 /**
  * @class SpellChecker
- * @brief Simple lookup manager handling text mapping and validation against 
- *        an internal character prefix-tree structure.
+ * @brief Provides lightweight word insertion and lookup operations
+ *        using an internal character-based prefix tree.
+ *
+ * Supports dictionary population, word insertion, and word validation
+ * without relying on external linguistic dictionary backends.
  */
 class SpellChecker {
 private:
-    std::shared_ptr<TrieNode> root;               ///< Root node tracking internal Trie paths
+    std::shared_ptr<TrieNode> root;
+    ///< Root pointer representing the internal character trie.
 
 public:
     /**
-     * @brief Constructs a new SpellChecker object.
+     * @brief Constructs a new SpellChecker instance.
+     *
+     * Initializes the internal trie structure.
      */
     SpellChecker();
 
     /**
-     * @brief Inserts a target character token directly into the Trie sequence.
-     * @param word The literal target word string to append.
+     * @brief Inserts a word into the internal character trie.
+     *
+     * @param word Word to insert into the trie.
      */
     void Insert(const std::string& word);
 
     /**
-     * @brief Queries character paths to locate matches within the internal tree structure.
-     * @param word Target data payload query input.
-     * @return True if word exists down to terminal flag, false otherwise.
+     * @brief Checks whether a word exists in the internal character trie.
+     *
+     * @param word Word to search for.
+     *
+     * @return true if the word exists; false otherwise.
      */
     bool Contains(const std::string& word) const;
 
     /**
-     * @brief Generates boilerplate initial fallback structures in local memory.
+     * @brief Loads the predefined sample vocabulary into the internal trie.
+     *
+     * Populates the trie with baseline dictionary entries.
      */
     void LoadSampleDictionary();
 };
