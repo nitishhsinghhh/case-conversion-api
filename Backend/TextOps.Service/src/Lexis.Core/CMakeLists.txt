@@ -1,3 +1,4 @@
+
 cmake_minimum_required(VERSION 3.25)
 
 project(
@@ -30,25 +31,7 @@ option(
 )
 
 # =========================================================
-# 2. OPTIONAL DICTIONARY DEPENDENCIES
-# =========================================================
-
-if(LEXIS_USE_NUSPELL)
-
-    find_package(ICU REQUIRED COMPONENTS uc data)
-    find_package(nuspell REQUIRED)
-
-    find_library(
-        NUSPELL_LIB
-        NAMES nuspell
-        REQUIRED
-    )
-
-endif()
-
-
-# =========================================================
-# NATIVE SHARED LIBRARY: LexisCore
+# 2. NATIVE SHARED LIBRARY: LexisCore
 # =========================================================
 
 add_library(LexisCore SHARED
@@ -68,20 +51,36 @@ target_include_directories(LexisCore
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
-if(LEXIS_USE_NUSPELL)
-    target_link_libraries(LexisCore
-        PRIVATE
-            ${NUSPELL_LIB}
-            ICU::uc
-            ICU::data
-    )
-endif()
-
 set_target_properties(LexisCore PROPERTIES
     OUTPUT_NAME "LexisCore"
     CXX_STANDARD 23
     CXX_STANDARD_REQUIRED ON
 )
+
+# =========================================================
+# 3. OPTIONAL DICTIONARY DEPENDENCIES
+# =========================================================
+
+if(LEXIS_USE_NUSPELL)
+
+    find_package(PkgConfig REQUIRED)
+    find_package(ICU REQUIRED COMPONENTS uc data)
+
+    pkg_check_modules(NUSPELL REQUIRED IMPORTED_TARGET nuspell)
+
+    target_link_libraries(LexisCore
+        PRIVATE
+            ICU::uc
+            ICU::data
+            PkgConfig::NUSPELL
+    )
+
+    target_compile_definitions(LexisCore
+        PRIVATE
+            LEXIS_USE_NUSPELL
+    )
+
+endif()
 
 # =========================================================
 # 4. NATIVE CLI: LexisApp
@@ -98,12 +97,17 @@ target_link_libraries(
         LexisCore
 )
 
-set_target_properties(
-    LexisApp
-    PROPERTIES
+if(APPLE)
+    set_target_properties(LexisApp PROPERTIES
         BUILD_WITH_INSTALL_RPATH TRUE
         INSTALL_RPATH "@loader_path"
-)
+    )
+elseif(UNIX)
+    set_target_properties(LexisApp PROPERTIES
+        BUILD_WITH_INSTALL_RPATH TRUE
+        INSTALL_RPATH "$ORIGIN"
+    )
+endif()
 
 # =========================================================
 # 5. GOOGLE TEST DEPENDENCY
@@ -113,20 +117,8 @@ if(LEXIS_BUILD_TESTS)
 
     include(FetchContent)
 
-    # Build GoogleTest from one consistent source.
-    set(
-        BUILD_GMOCK
-        OFF
-        CACHE BOOL "Disable GoogleMock"
-        FORCE
-    )
-
-    set(
-        INSTALL_GTEST
-        OFF
-        CACHE BOOL "Disable GoogleTest installation"
-        FORCE
-    )
+    set(BUILD_GMOCK OFF CACHE BOOL "Disable GoogleMock" FORCE)
+    set(INSTALL_GTEST OFF CACHE BOOL "Disable GoogleTest installation" FORCE)
 
     FetchContent_Declare(
         googletest
@@ -162,14 +154,20 @@ if(LEXIS_BUILD_TESTS)
             GTest::gtest_main
     )
 
-    # GoogleTest include directories are propagated through
-    # the imported target. LexisCore also exports its headers.
-
     include(GoogleTest)
 
-    gtest_discover_tests(
-        runLexisTests
-        DISCOVERY_MODE PRE_TEST
-    )
+    if(CMAKE_CROSSCOMPILING)
+        # Do not execute a foreign-platform test executable
+        # during CMake test discovery.
+        add_test(
+            NAME LexisCore.CrossCompile
+            COMMAND $<TARGET_FILE:runLexisTests>
+        )
+    else()
+        gtest_discover_tests(
+            runLexisTests
+            DISCOVERY_MODE PRE_TEST
+        )
+    endif()
 
 endif()
