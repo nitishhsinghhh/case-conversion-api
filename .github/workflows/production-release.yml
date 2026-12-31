@@ -1,12 +1,12 @@
 
 #*********************************************************************/
-# SYSTEM      : CaseConversionAPI Infrastructure
-# SUBSYSTEM   : Production Release (Apple Silicon ARM64)
+# SYSTEM      : TextOps Infrastructure
+# SUBSYSTEM    : Production Release (Apple Silicon ARM64)
 # COMPONENT   : production-release-workflow
-# VERSION     : 3.4.0
+# VERSION     : 5.0.0
 #
-# DESCRIPTION : Builds, validates, packages, and publishes the
-#               Apple Silicon ARM64 native engine and .NET API.
+# DESCRIPTION : Builds, tests, validates, packages, and publishes
+#               the C++23 Lexis Engine and .NET 11 TextOps API.
 #
 #               Generates versioned GitHub Release assets and
 #               SHA-256 integrity checksums.
@@ -31,12 +31,13 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CPP_ROOT: Backend/CaseConversionAPI/CppLib
-  API_PROJECT: Backend/CaseConversionAPI/DotNetAPI/DotNetAPI.csproj
-  BUILD_DIR: build
+  CPP_ROOT: Backend/TextOps.Service/src/Lexis.Core
+  API_PROJECT: Backend/TextOps.Service/src/TextOps.Api/TextOps.Api.csproj
+  NATIVE_BUILD_DIR: Backend/TextOps.Service/src/Lexis.Core/build/dll
   PUBLISH_DIR: publish
   BUILD_CONFIGURATION: Release
-  DOTNET_VERSION: 10.0.x
+  DOTNET_VERSION: 11.0.x
+  DOTNET_FRAMEWORK: net11.0
 
 jobs:
 
@@ -63,6 +64,8 @@ jobs:
 
       - name: Checkout Repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
       #---------------------------------------------------------------
       # 2. Validate release tag
@@ -81,7 +84,6 @@ jobs:
           fi
 
           echo "Release version: $TAG"
-
           echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
       #---------------------------------------------------------------
@@ -106,7 +108,7 @@ jobs:
             }'
 
       #---------------------------------------------------------------
-      # 4. Verify ARM64 runner
+      # 4. Verify Apple Silicon environment
       #---------------------------------------------------------------
 
       - name: Verify Apple Silicon Environment
@@ -122,6 +124,7 @@ jobs:
           fi
 
           echo "Architecture: $ARCH"
+
           sw_vers
           xcodebuild -version
           clang --version
@@ -139,7 +142,7 @@ jobs:
           brew install cmake ninja jq
 
       #---------------------------------------------------------------
-      # 6. Install .NET SDK
+      # 6. Install .NET 11 SDK
       #---------------------------------------------------------------
 
       - name: Setup .NET SDK
@@ -155,7 +158,7 @@ jobs:
           dotnet --info
 
       #---------------------------------------------------------------
-      # 7. Validate project files
+      # 7. Validate release inputs
       #---------------------------------------------------------------
 
       - name: Validate Release Inputs
@@ -177,7 +180,7 @@ jobs:
           done
 
       #---------------------------------------------------------------
-      # 8. Configure native ARM64 engine
+      # 8. Configure C++23 native engine
       #---------------------------------------------------------------
 
       - name: Configure Native Engine
@@ -187,14 +190,15 @@ jobs:
 
           cmake \
             -S "$CPP_ROOT" \
-            -B "$CPP_ROOT/$BUILD_DIR" \
+            -B "$NATIVE_BUILD_DIR" \
             -G Ninja \
             -DCMAKE_BUILD_TYPE="$BUILD_CONFIGURATION" \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_CXX_STANDARD=23 \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
             -DCMAKE_CXX_EXTENSIONS=OFF \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DBUILD_TESTING=ON
 
       #---------------------------------------------------------------
       # 9. Build native engine
@@ -206,12 +210,26 @@ jobs:
           set -euo pipefail
 
           cmake \
-            --build "$CPP_ROOT/$BUILD_DIR" \
+            --build "$NATIVE_BUILD_DIR" \
             --config "$BUILD_CONFIGURATION" \
             --parallel 3
 
       #---------------------------------------------------------------
-      # 10. Locate and validate native library
+      # 10. Execute native tests
+      #---------------------------------------------------------------
+
+      - name: Run Native Tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ctest \
+            --test-dir "$NATIVE_BUILD_DIR" \
+            --output-on-failure \
+            --no-tests=error
+
+      #---------------------------------------------------------------
+      # 11. Validate native ARM64 library and C ABI
       #---------------------------------------------------------------
 
       - name: Validate Native ARM64 Library
@@ -219,19 +237,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          mkdir -p "$PUBLISH_DIR"
+          DYLIB_PATH="$NATIVE_BUILD_DIR/libLexisCore.dylib"
 
-          DYLIB_PATH="$(
-            find "$CPP_ROOT/$BUILD_DIR" \
-              -type f \
-              -name 'libProcessStringDLL*.dylib' \
-              -print \
-              | head -n 1
-          )"
-
-          if [ -z "$DYLIB_PATH" ]; then
-            echo "::error::Native dylib not found."
-            find "$CPP_ROOT/$BUILD_DIR" -type f
+          if [ ! -f "$DYLIB_PATH" ]; then
+            echo "::error::libLexisCore.dylib not found."
+            find "$NATIVE_BUILD_DIR" -type f
             exit 1
           fi
 
@@ -246,29 +256,72 @@ jobs:
             exit 1
           fi
 
-          cp "$DYLIB_PATH" "$PUBLISH_DIR/libProcessStringDLL.dylib"
+          REQUIRED_SYMBOLS=(
+            createSpellChecker
+            freeSpellChecker
+            checkWordABI
+            freeSuggestionsBuffer
+          )
 
-          echo "Native ARM64 library validated."
+          EXPORTED_SYMBOLS="$(
+            nm -gU "$DYLIB_PATH" |
+            awk '{print $NF}' |
+            sed 's/^_//'
+          )"
+
+          for SYMBOL in "${REQUIRED_SYMBOLS[@]}"; do
+            if ! grep -Fxq "$SYMBOL" <<< "$EXPORTED_SYMBOLS"; then
+              echo "::error::Required C ABI symbol missing: $SYMBOL"
+              exit 1
+            fi
+
+            echo "Validated C ABI symbol: $SYMBOL"
+          done
+
+          echo "Native ARM64 and C ABI validation passed."
 
       #---------------------------------------------------------------
-      # 11. Publish managed API
+      # 12. Restore and build managed API
       #---------------------------------------------------------------
 
-      - name: Publish .NET API
+      - name: Build Managed API
         shell: bash
         run: |
           set -euo pipefail
 
           dotnet restore "$API_PROJECT"
 
-          dotnet publish "$API_PROJECT" \
+          dotnet build "$API_PROJECT" \
             --configuration "$BUILD_CONFIGURATION" \
-            --runtime osx-arm64 \
-            --self-contained false \
-            --output "$PUBLISH_DIR"
+            --framework "$DOTNET_FRAMEWORK" \
+            --no-restore
 
       #---------------------------------------------------------------
-      # 12. Validate managed and native artifacts
+      # 13. Publish managed API
+      #---------------------------------------------------------------
+
+      - name: Publish Managed API
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf "$PUBLISH_DIR"
+          mkdir -p "$PUBLISH_DIR"
+
+          dotnet publish "$API_PROJECT" \
+            --configuration "$BUILD_CONFIGURATION" \
+            --framework "$DOTNET_FRAMEWORK" \
+            --runtime osx-arm64 \
+            --self-contained false \
+            --no-restore \
+            --output "$PUBLISH_DIR"
+
+          cp \
+            "$NATIVE_BUILD_DIR/libLexisCore.dylib" \
+            "$PUBLISH_DIR/libLexisCore.dylib"
+
+      #---------------------------------------------------------------
+      # 14. Validate release artifacts
       #---------------------------------------------------------------
 
       - name: Validate Release Artifacts
@@ -276,23 +329,26 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ ! -f "$PUBLISH_DIR/DotNetAPI.dll" ]; then
-            echo "::error::Expected DotNetAPI.dll not found."
-            find "$PUBLISH_DIR" -maxdepth 2 -type f
-            exit 1
-          fi
+          REQUIRED_ARTIFACTS=(
+            "$PUBLISH_DIR/TextOps.Api.dll"
+            "$PUBLISH_DIR/libLexisCore.dylib"
+          )
 
-          if [ ! -f "$PUBLISH_DIR/libProcessStringDLL.dylib" ]; then
-            echo "::error::Native library missing from publish directory."
-            exit 1
-          fi
+          for FILE in "${REQUIRED_ARTIFACTS[@]}"; do
+            if [ ! -f "$FILE" ]; then
+              echo "::error::Release artifact missing: $FILE"
+              exit 1
+            fi
 
-          lipo -archs "$PUBLISH_DIR/libProcessStringDLL.dylib"
+            echo "Validated: $FILE"
+          done
+
+          lipo -archs "$PUBLISH_DIR/libLexisCore.dylib"
 
           echo "Release artifact validation passed."
 
       #---------------------------------------------------------------
-      # 13. Package release assets
+      # 15. Package release assets
       #---------------------------------------------------------------
 
       - name: Package Release Assets
@@ -303,18 +359,16 @@ jobs:
           VERSION="$GITHUB_REF_NAME"
 
           zip -r \
-            "WordCaseEngine-${VERSION}-macOS-ARM64.zip" \
-            "$PUBLISH_DIR"
+            "TextOps-LexisEngine-${VERSION}-macOS-ARM64.zip" \
+            -j "$PUBLISH_DIR"/*
 
           METADATA_FILES=()
 
-          if [ -f "README.md" ]; then
-            METADATA_FILES+=("README.md")
-          fi
-
-          if [ -d "Backend/CaseConversionAPI/Database" ]; then
-            METADATA_FILES+=("Backend/CaseConversionAPI/Database")
-          fi
+          for FILE in README.md LICENSE; do
+            if [ -f "$FILE" ]; then
+              METADATA_FILES+=("$FILE")
+            fi
+          done
 
           if [ "${#METADATA_FILES[@]}" -eq 0 ]; then
             echo "::error::No metadata files available."
@@ -326,7 +380,7 @@ jobs:
             "${METADATA_FILES[@]}"
 
       #---------------------------------------------------------------
-      # 14. Generate SHA-256 checksums
+      # 16. Generate SHA-256 checksums
       #---------------------------------------------------------------
 
       - name: Generate SHA256 Checksums
@@ -335,14 +389,14 @@ jobs:
           set -euo pipefail
 
           shasum -a 256 \
-            "WordCaseEngine-${GITHUB_REF_NAME}-macOS-ARM64.zip" \
+            "TextOps-LexisEngine-${GITHUB_REF_NAME}-macOS-ARM64.zip" \
             "SourceCode-Metadata-${GITHUB_REF_NAME}.zip" \
             > SHA256SUMS.txt
 
           cat SHA256SUMS.txt
 
       #---------------------------------------------------------------
-      # 15. Upload release artifacts
+      # 17. Upload release artifacts
       #---------------------------------------------------------------
 
       - name: Upload Release Artifacts
@@ -350,60 +404,70 @@ jobs:
         with:
           name: production-release-${{ github.ref_name }}
           path: |
-            WordCaseEngine-${{ github.ref_name }}-macOS-ARM64.zip
+            TextOps-LexisEngine-${{ github.ref_name }}-macOS-ARM64.zip
             SourceCode-Metadata-${{ github.ref_name }}.zip
             SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
 
       #---------------------------------------------------------------
-      # 16. Publish GitHub Release
+      # 18. Publish GitHub Release
       #---------------------------------------------------------------
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ github.ref_name }}
-          name: "Word Case Conversion Engine ${{ github.ref_name }}"
+          name: "TextOps / Lexis Engine ${{ github.ref_name }}"
           files: |
-            WordCaseEngine-${{ github.ref_name }}-macOS-ARM64.zip
+            TextOps-LexisEngine-${{ github.ref_name }}-macOS-ARM64.zip
             SourceCode-Metadata-${{ github.ref_name }}.zip
             SHA256SUMS.txt
           body: |
-            ## Word Case Conversion Engine ${{ github.ref_name }}
+            ## TextOps / Lexis Engine ${{ github.ref_name }}
 
             ### Release Overview
 
-            Apple Silicon ARM64 production build of the Word Case Conversion Engine.
+            Production release of the C++23 Lexis native engine
+            and .NET 11 TextOps API for Apple Silicon ARM64.
 
             ### Native Engine
 
-            - C++23 native engine.
+            - C++23 native implementation.
             - Apple Silicon ARM64 architecture.
-            - Native dynamic library: `libProcessStringDLL.dylib`.
-            - Architecture validation performed during release.
+            - Native library: `libLexisCore.dylib`.
+            - C ABI interoperability validation.
+            - Native automated tests executed with CTest.
+
+            ### C ABI Exports
+
+            - `createSpellChecker`
+            - `freeSpellChecker`
+            - `checkWordABI`
+            - `freeSuggestionsBuffer`
 
             ### Managed API
 
-            - .NET managed API published for `osx-arm64`.
-            - Native library bundled alongside managed artifacts.
+            - .NET 11 TextOps API.
+            - Runtime target: `osx-arm64`.
             - Framework-dependent deployment.
+            - Native library bundled with managed artifacts.
 
             ### Release Assets
 
-            - `WordCaseEngine-${{ github.ref_name }}-macOS-ARM64.zip`
+            - `TextOps-LexisEngine-${{ github.ref_name }}-macOS-ARM64.zip`
             - `SourceCode-Metadata-${{ github.ref_name }}.zip`
             - `SHA256SUMS.txt`
 
             ### Integrity Verification
 
-            Use SHA-256 checksums to verify downloaded release assets.
+            Verify downloaded assets using SHA-256 checksums.
 
             ### Engineering Focus
 
-            Native performance, explicit architecture targeting,
-            managed/native interoperability, and reproducible
-            release validation.
+            C++23 systems engineering, native/managed interoperability,
+            ARM64 deployment, automated testing, and reproducible
+            production releases.
 
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
@@ -411,7 +475,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       #---------------------------------------------------------------
-      # 17. Finalize release
+      # 19. Finalize release
       #---------------------------------------------------------------
 
       - name: Finalize Release Status
