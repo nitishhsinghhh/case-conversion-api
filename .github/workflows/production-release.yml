@@ -38,19 +38,12 @@ env:
   BUILD_CONFIGURATION: Release
   DOTNET_VERSION: 11.0.x
   DOTNET_FRAMEWORK: net11.0
+  DOTNET_RUNTIME: osx-arm64
 
 jobs:
-
-  #====================================================================
-  # Production build and release
-  #====================================================================
-
   build-and-release:
-
     name: Apple Silicon ARM64 Production Release
-
     runs-on: macos-latest
-
     timeout-minutes: 45
 
     permissions:
@@ -142,7 +135,7 @@ jobs:
           brew install cmake ninja jq
 
       #---------------------------------------------------------------
-      # 6. Install .NET 11 SDK
+      # 6. Install .NET SDK
       #---------------------------------------------------------------
 
       - name: Setup .NET SDK
@@ -156,6 +149,8 @@ jobs:
           set -euo pipefail
 
           dotnet --info
+
+          dotnet --list-sdks
 
       #---------------------------------------------------------------
       # 7. Validate release inputs
@@ -178,6 +173,8 @@ jobs:
               exit 1
             fi
           done
+
+          echo "All required release inputs are present."
 
       #---------------------------------------------------------------
       # 8. Configure C++23 native engine
@@ -241,6 +238,7 @@ jobs:
 
           if [ ! -f "$DYLIB_PATH" ]; then
             echo "::error::libLexisCore.dylib not found."
+            echo "Available build files:"
             find "$NATIVE_BUILD_DIR" -type f
             exit 1
           fi
@@ -284,17 +282,30 @@ jobs:
       # 12. Restore and build managed API
       #---------------------------------------------------------------
 
+      - name: Restore Managed API
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Restoring .NET dependencies..."
+          echo "Framework: $DOTNET_FRAMEWORK"
+          echo "Runtime: $DOTNET_RUNTIME"
+
+          dotnet restore "$API_PROJECT" \
+            --runtime "$DOTNET_RUNTIME"
+
       - name: Build Managed API
         shell: bash
         run: |
           set -euo pipefail
 
-          dotnet restore "$API_PROJECT"
-
           dotnet build "$API_PROJECT" \
             --configuration "$BUILD_CONFIGURATION" \
             --framework "$DOTNET_FRAMEWORK" \
+            --runtime "$DOTNET_RUNTIME" \
             --no-restore
+
+          echo "Managed API build completed."
 
       #---------------------------------------------------------------
       # 13. Publish managed API
@@ -311,7 +322,7 @@ jobs:
           dotnet publish "$API_PROJECT" \
             --configuration "$BUILD_CONFIGURATION" \
             --framework "$DOTNET_FRAMEWORK" \
-            --runtime osx-arm64 \
+            --runtime "$DOTNET_RUNTIME" \
             --self-contained false \
             --no-restore \
             --output "$PUBLISH_DIR"
@@ -319,6 +330,8 @@ jobs:
           cp \
             "$NATIVE_BUILD_DIR/libLexisCore.dylib" \
             "$PUBLISH_DIR/libLexisCore.dylib"
+
+          echo "Managed API published successfully."
 
       #---------------------------------------------------------------
       # 14. Validate release artifacts
@@ -358,9 +371,18 @@ jobs:
 
           VERSION="$GITHUB_REF_NAME"
 
-          zip -r \
-            "TextOps-LexisEngine-${VERSION}-macOS-ARM64.zip" \
-            -j "$PUBLISH_DIR"/*
+          RELEASE_ARCHIVE="TextOps-LexisEngine-${VERSION}-macOS-ARM64.zip"
+          METADATA_ARCHIVE="SourceCode-Metadata-${VERSION}.zip"
+
+          if [ -z "$(find "$PUBLISH_DIR" -type f -print -quit)" ]; then
+            echo "::error::Publish directory is empty."
+            exit 1
+          fi
+
+          (
+            cd "$PUBLISH_DIR"
+            zip -r "../$RELEASE_ARCHIVE" .
+          )
 
           METADATA_FILES=()
 
@@ -375,9 +397,10 @@ jobs:
             exit 1
           fi
 
-          zip -r \
-            "SourceCode-Metadata-${VERSION}.zip" \
-            "${METADATA_FILES[@]}"
+          zip -r "$METADATA_ARCHIVE" "${METADATA_FILES[@]}"
+
+          echo "Release packages created:"
+          ls -lh "$RELEASE_ARCHIVE" "$METADATA_ARCHIVE"
 
       #---------------------------------------------------------------
       # 16. Generate SHA-256 checksums
@@ -475,7 +498,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       #---------------------------------------------------------------
-      # 19. Finalize release
+      # 19. Finalize release status
       #---------------------------------------------------------------
 
       - name: Finalize Release Status
