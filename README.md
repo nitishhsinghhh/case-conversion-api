@@ -48,6 +48,7 @@ The platform has been modernized across its native engine, managed backend, buil
   * [9. The Challenge of Native Compilation on Apple Silicon](#9-the-challenge-of-native-compilation-on-apple-silicon)
   * [10. Automated PR Workflow (Local Orchestration)](#10-automated-pr-workflow-local-orchestration)
   * [11. Cross-Platform Build Engineering and Validation](#11-cross-platform-build-engineering-and-validation)
+  * [12. Developer Tooling Standardization and Code Quality](#12-developer-tooling-standardization-and-code-quality)
 * [Quick Start](#quick-start)
   * [Prerequisites](#prerequisites)
   * [Authentication & API Contract](#authentication--api-contract)
@@ -660,6 +661,65 @@ This validation layer confirms:
 * automated Windows test execution
 
 This approach provides significantly stronger guarantees than cross-compilation alone by validating the produced Windows binaries under execution conditions rather than merely verifying linker success.
+
+## 12. Developer Tooling Standardization and Code Quality
+
+The project follows a standardized engineering approach across native source code, build orchestration, automation scripts, and developer workflows.
+
+The objective is to maintain consistent code quality, predictable execution behavior, and maintainable tooling across the entire polyglot codebase.
+
+### C++ Source Code Standardization
+
+Native C++ source files and headers follow a consistent formatting convention to improve readability, maintainability, and review quality.
+
+Key practices include:
+
+* Standardized formatting of C++ source and header files.
+* Consistent indentation, whitespace, and brace placement.
+* Improved readability of declarations, implementations, and class interfaces.
+* Consistent organization of includes and source-level documentation.
+* Formatting compatibility with automated Clang tooling.
+
+### Shell Script Standardization
+
+Build orchestration and automation scripts follow consistent Bash formatting and structural conventions.
+
+Standardization covers:
+
+* Consistent indentation and code layout.
+* Structured configuration and variable declarations.
+* Standardized comments and section separators.
+* Consistent logging and error-handling conventions.
+* Predictable script organization and execution flow.
+
+### Developer-Friendly CLI Interfaces
+
+Automation scripts provide standardized command-line interfaces to improve usability and operational safety.
+
+Supported execution options include:
+
+| Option | Purpose |
+|---|---|
+| `--help` | Displays usage instructions and available options. |
+| `--dry-run` | Previews intended operations without executing modifications. |
+| Default execution | Performs the configured workflow. |
+
+Dry-run support allows developers to inspect planned operations before executing potentially destructive or state-changing automation.
+
+### Engineering Benefits
+
+* Improved consistency across the C++23 and shell-based codebase.
+* Reduced formatting-related noise during pull-request reviews.
+* Safer execution of development automation.
+* Better maintainability of build and deployment tooling.
+* More predictable developer workflows.
+* Improved readability and long-term maintainability.
+
+### Continuous Standardization
+
+Code formatting and developer tooling improvements are treated as ongoing engineering responsibilities rather than one-time cleanup activities.
+
+The project incorporates these practices into its broader CI/CD, testing, and cross-platform development strategy.
 
 #### Deterministic Containerized Toolchains
 
